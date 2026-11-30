@@ -1,0 +1,99 @@
+{% extends 'base.html' %}
+{% load static %}
+{% load formatos_facturas %}
+
+{% block title %}{{ titulo }} | Facturación{% endblock %}
+
+{% block content %}
+<div class="mx-auto max-w-6xl px-4 pb-14 sm:px-6">
+    {% include 'facturas/_navigation.html' %}
+    {% include 'facturas/_messages.html' %}
+    <div class="mb-8 flex items-start gap-5">
+        <a href="{% if factura %}{% url 'facturacion:detalle' factura.pk %}{% else %}{% url 'facturacion:lista' %}{% endif %}" data-history-back class="mt-1 flex h-14 w-14 flex-shrink-0 items-center justify-center rounded-2xl border border-gray-100 bg-white text-gray-400 shadow-sm transition hover:border-intu-red/30 hover:text-intu-red" aria-label="Regresar a la página anterior"><i class="fas fa-arrow-left text-lg"></i></a>
+        <div><p class="mb-2 text-[11px] font-black uppercase tracking-[0.3em] text-slate-400">Administración financiera</p><h1 class="text-3xl font-black uppercase tracking-tighter text-intu-blue">{{ titulo }}</h1><p class="mt-2 text-sm text-slate-500">Los cálculos finales se realizan en el servidor con precisión decimal.</p></div>
+    </div>
+
+    <form method="post" id="factura-form" data-iva="0.16">
+        {% csrf_token %}
+        {% if form.recibo_pago %}{{ form.recibo_pago }}{% endif %}
+    {% if not factura %}
+    <div class="mb-4 max-w-sm">
+        <label for="{{ form.tiene_recibo.id_for_label }}" class="mb-2 block text-[10px] font-black uppercase tracking-widest text-slate-600">{{ form.tiene_recibo.label }}</label>
+        {{ form.tiene_recibo }}
+        <div id="receipt-choice-buttons" class="flex gap-3">
+            <button type="button" data-tiene-recibo="no" aria-pressed="{% if form.tiene_recibo.value == 'no' %}true{% else %}false{% endif %}" class="rounded-xl border border-slate-200 px-6 py-3 text-xs font-black uppercase tracking-widest transition">No</button>
+            <button type="button" data-tiene-recibo="si" aria-pressed="{% if form.tiene_recibo.value == 'si' %}true{% else %}false{% endif %}" class="rounded-xl border border-slate-200 px-6 py-3 text-xs font-black uppercase tracking-widest transition">Sí</button>
+        </div>
+        {% for error in form.tiene_recibo.errors %}<p class="mt-1 text-[11px] font-bold text-red-600">{{ error }}</p>{% endfor %}
+    </div>
+    <div id="receipt-options" class="mb-6 flex flex-col justify-between gap-3 rounded-2xl border border-blue-100 bg-blue-50/70 p-5 sm:flex-row sm:items-center" {% if form.tiene_recibo.value == 'no' %}style="display:none"{% endif %}>
+        <div><p class="text-xs font-black uppercase tracking-widest text-intu-blue">¿La factura corresponde a un recibo existente?</p><p class="mt-1 text-xs text-slate-500">Puedes copiar el nombre y la identificación como punto de partida o continuar manualmente.</p></div>
+        <a href="{% url 'facturacion:seleccionar_recibo' %}" class="rounded-xl bg-white px-5 py-3 text-center text-[10px] font-black uppercase tracking-widest text-intu-blue shadow-sm"><i class="fas fa-receipt mr-2"></i>Seleccionar recibo</a>
+    </div>
+    {% endif %}
+    {% if source_receipt %}
+    <div id="receipt-source-notice" class="mb-6 rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900">
+        Factura iniciada desde el recibo <strong>N.º {{ source_receipt.numero_recibo|default:source_receipt.pk }}</strong>.
+        Confirma la razón social y el RIF. El domicilio fiscal y los detalles no se copian.
+    </div>
+    {% endif %}
+
+        {% if form.non_field_errors %}<div class="mb-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm font-bold text-red-700">{{ form.non_field_errors }}</div>{% endif %}
+        {% if formset.non_form_errors %}<div class="mb-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm font-bold text-red-700">{{ formset.non_form_errors }}</div>{% endif %}
+        {% if formset.management_form.errors %}<div class="mb-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm font-bold text-red-700">{{ formset.management_form.errors }}</div>{% endif %}
+
+        <section class="mb-6 rounded-[2rem] border border-gray-100 bg-white p-6 shadow-sm sm:p-8">
+            <div class="mb-6 flex items-center gap-3"><span class="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-50 text-intu-blue"><i class="fas fa-address-card"></i></span><div><h2 class="text-xs font-black uppercase tracking-widest text-intu-blue">Datos fiscales</h2><p class="text-[11px] text-slate-400">Los datos quedan copiados en la factura; no se consultan del recibo al imprimir.</p></div></div>
+            <div class="grid grid-cols-1 gap-5 md:grid-cols-2">
+                {% for field in form %}
+                    {% if field.name != 'recibo_pago' and field.name != 'tiene_recibo' %}
+                    <div class="{% if field.name == 'domicilio_fiscal' %}md:col-span-2{% endif %}">
+                        <label for="{{ field.id_for_label }}" class="mb-2 block text-[10px] font-black uppercase tracking-widest text-slate-600">{{ field.label }}{% if field.field.required %}<span class="text-intu-red"> *</span>{% endif %}</label>
+                        {{ field }}
+                        {% for error in field.errors %}<p class="mt-1 text-[11px] font-bold text-red-600">{{ error }}</p>{% endfor %}
+                    </div>
+                    {% endif %}
+                {% endfor %}
+            </div>
+            {% if factura %}<p class="mt-5 text-[10px] font-black uppercase tracking-widest text-slate-400">Número de factura: <span class="text-intu-blue">{{ factura.numero_factura }}</span> · La fecha de emisión y el número no son editables.</p>{% endif %}
+        </section>
+
+        <section class="mb-6 rounded-[2rem] border border-gray-100 bg-white p-6 shadow-sm sm:p-8">
+            <div class="mb-5 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                <div><h2 class="text-xs font-black uppercase tracking-widest text-intu-blue">Detalle de la factura</h2><p class="mt-1 text-[11px] text-slate-400">Descripciones hasta 120 caracteres; cantidades y precios con dos decimales.</p></div>
+                <button type="button" id="add-item" class="rounded-xl border border-intu-blue/20 bg-blue-50 px-4 py-3 text-[10px] font-black uppercase tracking-widest text-intu-blue"><i class="fas fa-plus mr-2"></i>Agregar ítem</button>
+            </div>
+            <div id="item-forms" class="space-y-3">
+                {{ formset.management_form }}
+                {% for item_form in formset %}
+                    {% include 'facturas/_item_row.html' with item_form=item_form %}
+                {% endfor %}
+            </div>
+            <template id="empty-item-template">{% include 'facturas/_item_row.html' with item_form=formset.empty_form %}</template>
+            <div class="mt-6 grid grid-cols-1 gap-3 sm:ml-auto sm:max-w-sm">
+                <div class="flex justify-between border-b border-slate-100 py-2 text-xs"><span class="font-bold text-slate-500">Subtotal</span><output id="subtotal-preview" class="font-black text-slate-800">0,00</output></div>
+                <div class="flex justify-between border-b border-slate-100 py-2 text-xs"><span class="font-bold text-slate-500">IVA (16%)</span><output id="iva-preview" class="font-black text-slate-800">0,00</output></div>
+                <div class="flex justify-between rounded-xl bg-blue-50 px-4 py-3 text-sm"><span class="font-black uppercase text-intu-blue">Total (Bs.)</span><output id="total-preview" class="font-black text-intu-blue">0,00</output></div>
+                <p class="text-right text-[10px] text-slate-400">Vista previa solamente; el servidor vuelve a calcular y validar los importes.</p>
+            </div>
+        </section>
+        <div class="flex flex-col-reverse justify-end gap-3 sm:flex-row">
+            <a href="{% if factura %}{% url 'facturacion:detalle' factura.pk %}{% else %}{% url 'facturacion:lista' %}{% endif %}" class="rounded-xl border border-slate-200 bg-white px-6 py-3 text-center text-[10px] font-black uppercase tracking-widest text-slate-500">Cancelar</a>
+            <button type="submit" class="rounded-xl bg-intu-red px-7 py-3 text-[10px] font-black uppercase tracking-widest text-white shadow-lg shadow-red-100 hover:bg-red-800">Guardar factura</button>
+        </div>
+    </form>
+</div>
+<style>
+    #receipt-choice-buttons button[aria-pressed="true"] {
+        background-color: #003366;
+        border-color: #003366;
+        color: #fff;
+    }
+
+    #receipt-choice-buttons button[aria-pressed="false"] {
+        background-color: #fff;
+        color: #64748b;
+    }
+</style>
+<script src="{% static 'facturas/factura_form.js' %}?v=4" defer></script>
+{% endblock %}

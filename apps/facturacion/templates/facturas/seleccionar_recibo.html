@@ -1,0 +1,49 @@
+{% extends 'base.html' %}
+
+{% block title %}Seleccionar recibo | Facturación{% endblock %}
+
+{% block content %}
+<div class="mx-auto max-w-6xl px-4 pb-12 sm:px-6">
+    {% include 'facturas/_navigation.html' %}
+    {% include 'facturas/_messages.html' %}
+    <div class="mb-7 flex items-start gap-5">
+        <a href="{% url 'facturacion:lista' %}" data-history-back class="mt-1 flex h-14 w-14 flex-shrink-0 items-center justify-center rounded-2xl border border-gray-100 bg-white text-gray-400 shadow-sm transition hover:border-intu-red/30 hover:text-intu-red" aria-label="Regresar a la página anterior"><i class="fas fa-arrow-left text-lg"></i></a>
+        <div><p class="mb-2 text-[11px] font-black uppercase tracking-[0.3em] text-slate-400">Factura vinculada</p><h1 class="text-3xl font-black uppercase tracking-tighter text-intu-blue">Seleccionar recibo</h1><p class="mt-2 text-sm text-slate-500">Se copiarán razón social y RIF como datos iniciales editables. El domicilio fiscal y los ítems se completan en la factura.</p></div>
+    </div>
+
+    <form method="get" class="mb-6 flex flex-col gap-3 rounded-[2rem] border border-gray-100 bg-white p-5 shadow-sm sm:flex-row sm:items-end">
+        <div class="flex-1"><label for="{{ form.q.id_for_label }}" class="mb-2 block text-[10px] font-black uppercase tracking-widest text-slate-500">{{ form.q.label }}</label>{{ form.q }}</div>
+        <button class="rounded-xl bg-intu-blue px-6 py-3 text-[10px] font-black uppercase tracking-widest text-white" type="submit">Buscar</button>
+        <a href="{% url 'facturacion:seleccionar_recibo' %}" class="rounded-xl border border-slate-200 px-5 py-3 text-center text-[10px] font-black uppercase tracking-widest text-slate-500">Limpiar</a>
+    </form>
+
+    <section class="overflow-hidden rounded-[2rem] border border-gray-100 bg-white shadow-sm">
+        <div class="overflow-x-auto">
+            <table class="w-full min-w-[760px] text-left">
+                <thead class="bg-slate-50 text-[10px] uppercase tracking-widest text-slate-400"><tr><th class="px-6 py-4">N.º recibo</th><th class="px-6 py-4">Fecha</th><th class="px-6 py-4">Nombre</th><th class="px-6 py-4">RIF / cédula</th><th class="px-6 py-4">Concepto</th><th class="px-6 py-4"></th></tr></thead>
+                <tbody class="divide-y divide-slate-100">
+                    {% for recibo in pagina %}
+                    <tr class="text-xs">
+                        <td class="px-6 py-4 font-black text-intu-blue">{{ recibo.numero_recibo|default:recibo.pk }}</td>
+                        <td class="whitespace-nowrap px-6 py-4">{{ recibo.fecha|date:'d/m/Y' }}</td>
+                        <td class="px-6 py-4 font-bold text-slate-700">{{ recibo.nombre }}</td>
+                        <td class="px-6 py-4">{{ recibo.rif_cedula_identidad }}</td>
+                        <td class="max-w-sm truncate px-6 py-4">{{ recibo.concepto }}</td>
+                        <td class="whitespace-nowrap px-6 py-4 text-right"><a href="{% url 'facturacion:crear' %}?recibo={{ recibo.pk }}" class="rounded-lg bg-intu-red px-4 py-2 font-black uppercase tracking-widest text-white">Usar recibo</a></td>
+                    </tr>
+                    {% empty %}<tr><td colspan="6" class="px-6 py-14 text-center text-xs font-bold text-slate-400">No hay recibos disponibles para facturar con esos criterios.</td></tr>{% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% if pagina.has_other_pages %}
+        <div class="flex items-center justify-between border-t border-slate-100 px-6 py-4 text-[11px] font-bold text-slate-500">
+            <span>Página {{ pagina.number }} de {{ pagina.paginator.num_pages }}</span>
+            <div class="flex gap-2">
+                {% if pagina.has_previous %}<a class="rounded-lg border border-slate-200 px-3 py-2 hover:bg-slate-50" href="?q={{ form.q.value|urlencode }}&amp;page={{ pagina.previous_page_number }}">Anterior</a>{% endif %}
+                {% if pagina.has_next %}<a class="rounded-lg border border-slate-200 px-3 py-2 hover:bg-slate-50" href="?q={{ form.q.value|urlencode }}&amp;page={{ pagina.next_page_number }}">Siguiente</a>{% endif %}
+            </div>
+        </div>
+        {% endif %}
+    </section>
+</div>
+{% endblock %}

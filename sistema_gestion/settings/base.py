@@ -31,6 +31,7 @@ INSTALLED_APPS = [
     'apps.contratos', 
     'apps.territorio',
     'apps.gestion_documental.apps.GestionDocumentalConfig',
+    'apps.facturacion.apps.FacturacionConfig',
     'apps.auditoria', 
 ]
 

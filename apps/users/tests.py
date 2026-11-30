@@ -3,6 +3,8 @@ from django.contrib.auth.models import Permission
 from django.test import TestCase
 from django.urls import reverse
 
+from .forms import CustomUserChangeForm, CustomUserCreationForm
+
 
 class UserRoleViewTests(TestCase):
     def setUp(self):
@@ -73,3 +75,16 @@ class UserRoleViewTests(TestCase):
 
         self.assertEqual(200, response.status_code)
         self.assertContains(response, reverse('contratos:lista'))
+
+    def test_facturacion_permission_is_available_in_user_forms(self):
+        permission = Permission.objects.get(
+            content_type__app_label='users',
+            codename='ver_gestor_facturacion',
+        )
+
+        for form_class in (CustomUserCreationForm, CustomUserChangeForm):
+            with self.subTest(form=form_class.__name__):
+                self.assertIn(
+                    permission,
+                    form_class().fields['user_permissions'].queryset,
+                )

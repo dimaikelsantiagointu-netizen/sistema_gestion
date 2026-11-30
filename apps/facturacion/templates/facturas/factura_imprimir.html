@@ -1,0 +1,78 @@
+{% load formatos_facturas %}
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Factura Nro. {{ factura.numero_factura }}</title>
+    <style>
+        @page { size: letter portrait; margin: 15mm; }
+        * { box-sizing: border-box; font-family: Arial, Helvetica, sans-serif; font-size: 11px; color: #000; }
+        body { margin: 0; padding: 0; background: #fff; }
+        .factura-box { width: 100%; max-width: 750px; margin: 0 auto; }
+        table { width: 100%; border-collapse: collapse; }
+        td, th { border: 1px solid #000; padding: 5px 8px; vertical-align: middle; }
+        .bold { font-weight: bold; }
+        .center { text-align: center; }
+        .right { text-align: right; }
+        .fila-item td { height: 22px; padding: 3px 8px; }
+        .fila-descripcion { padding: 6px 8px !important; line-height: 1.3; }
+        .btn-print { margin: 15px auto; display: block; padding: 8px 16px; background: #1e3a8a; color: #fff; border: 0; border-radius: 6px; font-weight: bold; cursor: pointer; }
+        @media print { .no-print { display: none !important; } body { margin: 0; } }
+    </style>
+</head>
+<body>
+    <button onclick="window.print()" class="btn-print no-print">Imprimir / Guardar PDF</button>
+    <div class="factura-box">
+        <table>
+            <tr>
+                <td style="width: 24%;"><span class="bold">Factura Nro.:</span> {{ factura.numero_factura }}</td>
+                <td style="width: 36%;"></td>
+                <td style="width: 40%;"><span class="bold">Fecha:</span>&nbsp; {{ factura.fecha_emision|date:"d / m / Y" }}</td>
+            </tr>
+            <tr><td colspan="3"><span class="bold">Nombre o Razón Social:</span> {{ factura.razon_social }}</td></tr>
+            <tr>
+                <td style="border-right: none;"></td>
+                <td colspan="2" style="border-left: 1px solid #000;"><span class="bold">RIF:</span> {{ factura.rif }}</td>
+            </tr>
+            <tr><td colspan="3"><span class="bold">Domicilio Fiscal:</span> {{ factura.domicilio_fiscal }}</td></tr>
+            <tr>
+                <td style="border-right: none;"></td>
+                <td style="width: 22%;"><span class="bold">Teléfono:</span> {{ factura.telefono|default:"" }}</td>
+                <td style="width: 54%;"><span class="bold">Condiciones de pago:</span> {{ factura.condiciones_pago|default:"" }}</td>
+            </tr>
+        </table>
+        <table style="margin-top: -1px;">
+            <thead>
+                <tr>
+                    <th class="center bold" style="width: 12%;">Cantidad</th>
+                    <th class="center bold" style="width: 52%;">Descripción</th>
+                    <th class="center bold" style="width: 18%;">Precio Unitario</th>
+                    <th class="center bold" style="width: 18%;">Monto Total</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for item in items %}
+                <tr class="fila-item">
+                    <td class="center">{{ item.cantidad|floatformat:"-2" }}</td>
+                    <td class="center fila-descripcion">{{ item.descripcion }}</td>
+                    <td class="right">{{ item.precio_unitario|moneda_factura }}</td>
+                    <td class="right">{{ item.monto_total|moneda_factura }}</td>
+                </tr>
+                {% endfor %}
+                {% for i in filas_vacias %}
+                <tr class="fila-item"><td></td><td></td><td></td><td class="right">-</td></tr>
+                {% endfor %}
+                <tr>
+                    <td colspan="2" rowspan="3" style="vertical-align: bottom; padding-bottom: 8px;">
+                        <div style="width: 65%; margin: 0 auto; border-top: 1px solid #000; text-align: center; padding-top: 4px;">Firma</div>
+                    </td>
+                    <td class="bold">Sub Total</td><td class="right">{{ factura.subtotal|moneda_factura }}</td>
+                </tr>
+                <tr><td class="bold">IVA 16%</td><td class="right">{{ factura.iva|moneda_factura }}</td></tr>
+                <tr><td class="bold">Total (Bs.)</td><td class="right bold">{{ factura.total|moneda_factura }}</td></tr>
+            </tbody>
+        </table>
+    </div>
+</body>
+</html>
