@@ -1,0 +1,56 @@
+{% extends 'base.html' %}
+{% load formatos_facturas %}
+
+{% block title %}{{ factura.numero_factura }} | Facturación{% endblock %}
+
+{% block content %}
+<div class="mx-auto max-w-6xl px-4 pb-12 sm:px-6">
+    {% include 'facturas/_navigation.html' %}
+    {% include 'facturas/_messages.html' %}
+    <div class="mb-7 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+        <div class="flex items-start gap-5">
+            <a href="{% url 'facturacion:lista' %}" data-history-back class="mt-1 flex h-14 w-14 flex-shrink-0 items-center justify-center rounded-2xl border border-gray-100 bg-white text-gray-400 shadow-sm transition hover:border-intu-red/30 hover:text-intu-red" aria-label="Regresar a la página anterior"><i class="fas fa-arrow-left text-lg"></i></a>
+            <div><p class="mb-2 text-[11px] font-black uppercase tracking-[0.3em] text-slate-400">Factura emitida</p><h1 class="text-3xl font-black uppercase tracking-tighter text-intu-blue">{{ factura.numero_factura }}</h1><p class="mt-2 text-sm font-semibold text-slate-500">{{ factura.razon_social }} · {{ factura.rif }}</p></div>
+        </div>
+        <div class="flex flex-wrap gap-2">
+            <a href="{% url 'facturacion:editar' factura.pk %}" class="rounded-xl border border-slate-200 bg-white px-5 py-3 text-[10px] font-black uppercase tracking-widest text-slate-600"><i class="fas fa-pen mr-2"></i>Editar</a>
+            <a href="{% url 'facturacion:imprimir' factura.pk %}" target="_blank" class="rounded-xl bg-intu-blue px-5 py-3 text-[10px] font-black uppercase tracking-widest text-white"><i class="fas fa-print mr-2"></i>Imprimir</a>
+        </div>
+    </div>
+
+    <div class="grid grid-cols-1 gap-6 lg:grid-cols-3">
+        <section class="rounded-[2rem] border border-gray-100 bg-white p-6 shadow-sm sm:p-8 lg:col-span-2">
+            <h2 class="mb-5 text-xs font-black uppercase tracking-widest text-intu-blue">Datos fiscales guardados</h2>
+            <dl class="grid grid-cols-1 gap-5 sm:grid-cols-2">
+                <div><dt class="text-[10px] font-black uppercase tracking-widest text-slate-400">Fecha de emisión</dt><dd class="mt-1 text-sm font-bold text-slate-700">{{ factura.fecha_emision|date:'d/m/Y' }}</dd></div>
+                <div><dt class="text-[10px] font-black uppercase tracking-widest text-slate-400">RIF</dt><dd class="mt-1 text-sm font-bold text-slate-700">{{ factura.rif }}</dd></div>
+                <div class="sm:col-span-2"><dt class="text-[10px] font-black uppercase tracking-widest text-slate-400">Domicilio fiscal</dt><dd class="mt-1 whitespace-pre-line text-sm font-semibold text-slate-700">{{ factura.domicilio_fiscal }}</dd></div>
+                <div><dt class="text-[10px] font-black uppercase tracking-widest text-slate-400">Teléfono</dt><dd class="mt-1 text-sm font-semibold text-slate-700">{{ factura.telefono|default:'—' }}</dd></div>
+                <div><dt class="text-[10px] font-black uppercase tracking-widest text-slate-400">Condiciones de pago</dt><dd class="mt-1 text-sm font-semibold text-slate-700">{{ factura.condiciones_pago|default:'—' }}</dd></div>
+                <div><dt class="text-[10px] font-black uppercase tracking-widest text-slate-400">Recibo de origen</dt><dd class="mt-1 text-sm font-semibold text-slate-700">{% if factura.recibo_pago %}N.º {{ factura.recibo_pago.numero_recibo|default:factura.recibo_pago_id }}{% else %}Sin recibo asociado{% endif %}</dd></div>
+            </dl>
+        </section>
+        <section class="rounded-[2rem] border border-gray-100 bg-white p-6 shadow-sm">
+            <h2 class="mb-5 text-xs font-black uppercase tracking-widest text-intu-blue">Totales</h2>
+            <dl class="space-y-4 text-sm">
+                <div class="flex justify-between"><dt class="text-slate-500">Subtotal</dt><dd class="font-black">{{ factura.subtotal|moneda_factura }}</dd></div>
+                <div class="flex justify-between"><dt class="text-slate-500">IVA (16%)</dt><dd class="font-black">{{ factura.iva|moneda_factura }}</dd></div>
+                <div class="flex justify-between border-t border-slate-100 pt-4"><dt class="font-black uppercase text-intu-blue">Total (Bs.)</dt><dd class="font-black text-intu-blue">{{ factura.total|moneda_factura }}</dd></div>
+            </dl>
+        </section>
+        <section class="overflow-hidden rounded-[2rem] border border-gray-100 bg-white shadow-sm lg:col-span-3">
+            <div class="border-b border-slate-100 px-6 py-5"><h2 class="text-xs font-black uppercase tracking-widest text-intu-blue">Ítems</h2></div>
+            <div class="overflow-x-auto">
+                <table class="w-full min-w-[700px] text-left">
+                    <thead class="bg-slate-50 text-[10px] uppercase tracking-widest text-slate-400"><tr><th class="px-6 py-4">Cantidad</th><th class="px-6 py-4">Descripción</th><th class="px-6 py-4 text-right">Precio unitario (Bs.)</th><th class="px-6 py-4 text-right">Monto (Bs.)</th></tr></thead>
+                    <tbody class="divide-y divide-slate-100">
+                        {% for item in factura.items.all %}
+                        <tr class="text-xs"><td class="px-6 py-4">{{ item.cantidad }}</td><td class="px-6 py-4 font-semibold text-slate-700">{{ item.descripcion }}</td><td class="px-6 py-4 text-right">{{ item.precio_unitario|moneda_factura }}</td><td class="px-6 py-4 text-right font-black">{{ item.monto_total|moneda_factura }}</td></tr>
+                        {% empty %}<tr><td colspan="4" class="px-6 py-10 text-center text-xs text-slate-400">Sin ítems.</td></tr>{% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    </div>
+</div>
+{% endblock %}

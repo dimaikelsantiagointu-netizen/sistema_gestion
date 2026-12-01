@@ -43,6 +43,7 @@ class Usuario(AbstractUser):
             ("ver_gestor_bienes", "Acceso al Gestor de Bienes"),
             ("ver_gestion_geografica", "Acceso a la Gestión Geográfica"),
             ("ver_gestor_personal", "Acceso al Gestor de Personal"),
+            ("ver_gestor_facturacion", "Acceso al Módulo de Facturación"),
         ]
 
     def __str__(self):

@@ -1,0 +1,28 @@
+<div class="item-row grid grid-cols-1 gap-3 rounded-2xl border border-slate-100 bg-slate-50/70 p-4 lg:grid-cols-12 lg:items-end" data-item-row>
+    {% for hidden in item_form.hidden_fields %}{{ hidden }}{% endfor %}
+    <div class="hidden">{{ item_form.DELETE }}</div>
+    <div class="lg:col-span-2">
+        <label for="{{ item_form.cantidad.id_for_label }}" class="mb-1 block text-[10px] font-black uppercase tracking-widest text-slate-500">Cantidad</label>
+        {{ item_form.cantidad }}
+        {% for error in item_form.cantidad.errors %}<p class="mt-1 text-[10px] font-bold text-red-600">{{ error }}</p>{% endfor %}
+    </div>
+    <div class="lg:col-span-5">
+        <label for="{{ item_form.descripcion.id_for_label }}" class="mb-1 block text-[10px] font-black uppercase tracking-widest text-slate-500">Descripción (máximo 120 caracteres)</label>
+        {{ item_form.descripcion }}
+        {% for error in item_form.descripcion.errors %}<p class="mt-1 text-[10px] font-bold text-red-600">{{ error }}</p>{% endfor %}
+    </div>
+    <div class="lg:col-span-2">
+        <label for="{{ item_form.precio_unitario.id_for_label }}" class="mb-1 block text-[10px] font-black uppercase tracking-widest text-slate-500">Precio unitario</label>
+        {{ item_form.precio_unitario }}
+        {% for error in item_form.precio_unitario.errors %}<p class="mt-1 text-[10px] font-bold text-red-600">{{ error }}</p>{% endfor %}
+    </div>
+    <div class="lg:col-span-2">
+        <span class="mb-1 block text-[10px] font-black uppercase tracking-widest text-slate-500">Monto</span>
+        <output class="block rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm font-black text-intu-blue" data-line-total>0,00</output>
+    </div>
+    <div class="flex justify-end lg:col-span-1">
+        <button type="button" class="rounded-xl border border-red-100 bg-white px-3 py-3 text-xs font-black text-red-500 transition hover:bg-red-50" data-remove-item aria-label="Quitar ítem">
+            <i class="fas fa-trash"></i>
+        </button>
+    </div>
+</div>

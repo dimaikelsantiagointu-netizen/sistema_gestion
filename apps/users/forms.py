@@ -8,7 +8,7 @@ class PermissionModelChoiceField(forms.ModelMultipleChoiceField):
     def label_from_instance(self, obj):
         return f"{obj.name}"
 
-# Lista unificada de tus 9 permisos para evitar errores de escritura
+# Lista unificada de permisos de módulos para evitar errores de escritura
 MODULO_PERMISSIONS = [
     "ver_gestor_recibos", 
     "ver_gestor_clientes", 
@@ -20,7 +20,8 @@ MODULO_PERMISSIONS = [
     "gestionar_catalogos_documentales",
     "ver_gestor_bienes",
     "ver_gestion_geografica",
-    "ver_gestor_personal"
+    "ver_gestor_personal",
+    "ver_gestor_facturacion",
 ]
 
 class CustomUserCreationForm(UserCreationForm):

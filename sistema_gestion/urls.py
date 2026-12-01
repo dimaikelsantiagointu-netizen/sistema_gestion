@@ -26,6 +26,10 @@ urlpatterns = [
         'gestion-documental/',
         include('apps.gestion_documental.urls', namespace='gestion_documental'),
     ),
+    path(
+        'facturacion/',
+        include('apps.facturacion.urls', namespace='facturacion'),
+    ),
     path('sellos/', include('apps.sellos.urls', namespace='sellos')),
     
     # 6. Módulo de Seguridad y Auditoría (NUEVO)
