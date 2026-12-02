@@ -7,8 +7,36 @@ app_name = 'facturacion'
 
 urlpatterns = [
     path('', views.lista_facturas, name='lista'),
+    path(
+        'exportar/excel/',
+        views.exportar_facturas_excel,
+        name='exportar_excel',
+    ),
+    path(
+        'exportar/pdf/',
+        views.exportar_facturas_pdf,
+        name='exportar_pdf',
+    ),
     path('nueva/', views.crear_factura, name='crear'),
     path('desde-recibo/', views.seleccionar_recibo, name='seleccionar_recibo'),
+    path('clientes/', views.lista_clientes, name='clientes'),
+    path('clientes/nuevo/', views.crear_cliente, name='crear_cliente'),
+    path(
+        'clientes/<int:pk>/editar/',
+        views.editar_cliente,
+        name='editar_cliente',
+    ),
+    path('tipos-items/', views.lista_tipos_items, name='tipos_items'),
+    path(
+        'tipos-items/nuevo/',
+        views.crear_tipo_item,
+        name='crear_tipo_item',
+    ),
+    path(
+        'tipos-items/<int:pk>/editar/',
+        views.editar_tipo_item,
+        name='editar_tipo_item',
+    ),
     path('<int:pk>/', views.detalle_factura, name='detalle'),
     path('<int:pk>/editar/', views.editar_factura, name='editar'),
     path('<int:pk>/imprimir/', views.imprimir_factura, name='imprimir'),

@@ -34,7 +34,12 @@
     {% if source_receipt %}
     <div id="receipt-source-notice" class="mb-6 rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900">
         Factura iniciada desde el recibo <strong>N.º {{ source_receipt.numero_recibo|default:source_receipt.pk }}</strong>.
-        Confirma la razón social y el RIF. El domicilio fiscal y los detalles no se copian.
+        Confirma la razón social y la identificación. El domicilio fiscal y los detalles no se copian.
+    </div>
+    {% endif %}
+    {% if source_client %}
+    <div id="client-source-notice" class="mb-6 rounded-2xl border border-blue-200 bg-blue-50 p-5 text-sm text-blue-900">
+        Datos copiados del cliente <strong>{{ source_client.razon_social }}</strong>. Puedes editarlos antes de guardar; la factura conservará sus propios datos.
     </div>
     {% endif %}
 
@@ -44,9 +49,18 @@
 
         <section class="mb-6 rounded-[2rem] border border-gray-100 bg-white p-6 shadow-sm sm:p-8">
             <div class="mb-6 flex items-center gap-3"><span class="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-50 text-intu-blue"><i class="fas fa-address-card"></i></span><div><h2 class="text-xs font-black uppercase tracking-widest text-intu-blue">Datos fiscales</h2><p class="text-[11px] text-slate-400">Los datos quedan copiados en la factura; no se consultan del recibo al imprimir.</p></div></div>
+            {% if not factura %}
+            <div class="mb-6 rounded-2xl border border-slate-100 bg-slate-50 p-5">
+                {{ form.usar_cliente }}
+                {{ form.cliente_existente.as_hidden }}
+                <a href="{% url 'facturacion:clientes' %}" class="inline-flex items-center rounded-xl bg-intu-blue px-6 py-3 text-xs font-black uppercase tracking-widest text-white transition hover:bg-blue-900">
+                    <i class="fas fa-users mr-2"></i>Seleccionar desde cliente
+                </a>
+            </div>
+            {% endif %}
             <div class="grid grid-cols-1 gap-5 md:grid-cols-2">
                 {% for field in form %}
-                    {% if field.name != 'recibo_pago' and field.name != 'tiene_recibo' %}
+                    {% if field.name != 'recibo_pago' and field.name != 'tiene_recibo' and field.name != 'usar_cliente' and field.name != 'cliente_existente' %}
                     <div class="{% if field.name == 'domicilio_fiscal' %}md:col-span-2{% endif %}">
                         <label for="{{ field.id_for_label }}" class="mb-2 block text-[10px] font-black uppercase tracking-widest text-slate-600">{{ field.label }}{% if field.field.required %}<span class="text-intu-red"> *</span>{% endif %}</label>
                         {{ field }}
@@ -60,9 +74,10 @@
 
         <section class="mb-6 rounded-[2rem] border border-gray-100 bg-white p-6 shadow-sm sm:p-8">
             <div class="mb-5 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-                <div><h2 class="text-xs font-black uppercase tracking-widest text-intu-blue">Detalle de la factura</h2><p class="mt-1 text-[11px] text-slate-400">Descripciones hasta 120 caracteres; cantidades y precios con dos decimales.</p></div>
-                <button type="button" id="add-item" class="rounded-xl border border-intu-blue/20 bg-blue-50 px-4 py-3 text-[10px] font-black uppercase tracking-widest text-intu-blue"><i class="fas fa-plus mr-2"></i>Agregar ítem</button>
+                <div><h2 class="text-xs font-black uppercase tracking-widest text-intu-blue">Detalle de la factura</h2><p class="mt-1 text-[11px] text-slate-400">Máximo 15 ítems; descripciones hasta 120 caracteres, cantidades y precios con dos decimales.</p></div>
+                <button type="button" id="add-item" class="rounded-xl border border-intu-blue/20 bg-blue-50 px-4 py-3 text-[10px] font-black uppercase tracking-widest text-intu-blue disabled:cursor-not-allowed disabled:opacity-50"><i class="fas fa-plus mr-2"></i>Agregar ítem</button>
             </div>
+            {% if not tipos_items_data %}<div class="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">Primero registra al menos un tipo de ítem con su tasa de IVA. <a href="{% url 'facturacion:crear_tipo_item' %}" class="font-black underline">Registrar tipo</a></div>{% endif %}
             <div id="item-forms" class="space-y-3">
                 {{ formset.management_form }}
                 {% for item_form in formset %}
@@ -72,9 +87,9 @@
             <template id="empty-item-template">{% include 'facturas/_item_row.html' with item_form=formset.empty_form %}</template>
             <div class="mt-6 grid grid-cols-1 gap-3 sm:ml-auto sm:max-w-sm">
                 <div class="flex justify-between border-b border-slate-100 py-2 text-xs"><span class="font-bold text-slate-500">Subtotal</span><output id="subtotal-preview" class="font-black text-slate-800">0,00</output></div>
-                <div class="flex justify-between border-b border-slate-100 py-2 text-xs"><span class="font-bold text-slate-500">IVA (16%)</span><output id="iva-preview" class="font-black text-slate-800">0,00</output></div>
+                <div class="flex justify-between border-b border-slate-100 py-2 text-xs"><span class="font-bold text-slate-500">IVA total</span><output id="iva-preview" class="font-black text-slate-800">0,00</output></div>
                 <div class="flex justify-between rounded-xl bg-blue-50 px-4 py-3 text-sm"><span class="font-black uppercase text-intu-blue">Total (Bs.)</span><output id="total-preview" class="font-black text-intu-blue">0,00</output></div>
-                <p class="text-right text-[10px] text-slate-400">Vista previa solamente; el servidor vuelve a calcular y validar los importes.</p>
+                <p class="text-right text-[10px] text-slate-400">El IVA se calcula por ítem y se suma. El servidor recalcula y valida los importes.</p>
             </div>
         </section>
         <div class="flex flex-col-reverse justify-end gap-3 sm:flex-row">
@@ -83,6 +98,7 @@
         </div>
     </form>
 </div>
+{{ tipos_items_data|json_script:"tipos-items-data" }}
 <style>
     #receipt-choice-buttons button[aria-pressed="true"] {
         background-color: #003366;
@@ -94,6 +110,7 @@
         background-color: #fff;
         color: #64748b;
     }
+
 </style>
-<script src="{% static 'facturas/factura_form.js' %}?v=4" defer></script>
+<script src="{% static 'facturas/factura_form.js' %}?v=6" defer></script>
 {% endblock %}

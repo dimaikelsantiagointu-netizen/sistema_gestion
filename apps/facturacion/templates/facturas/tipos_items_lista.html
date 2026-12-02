@@ -1,0 +1,36 @@
+{% extends 'base.html' %}
+
+{% block title %}Tipos de ítems | Facturación{% endblock %}
+
+{% block content %}
+<div class="mx-auto max-w-6xl px-4 pb-12 sm:px-6">
+    {% include 'facturas/_navigation.html' %}
+    {% include 'facturas/_messages.html' %}
+    <div class="mb-7 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+        <div class="flex items-start gap-5">
+            <a href="{% url 'facturacion:lista' %}" data-history-back class="mt-1 flex h-14 w-14 flex-shrink-0 items-center justify-center rounded-2xl border border-gray-100 bg-white text-gray-400 shadow-sm transition hover:border-intu-red/30 hover:text-intu-red" aria-label="Regresar a facturación"><i class="fas fa-arrow-left text-lg"></i></a>
+            <div><p class="mb-2 text-[11px] font-black uppercase tracking-[0.3em] text-slate-400">Configuración de facturación</p><h1 class="text-3xl font-black uppercase tracking-tighter text-intu-blue">Tipos de ítems</h1><p class="mt-2 text-sm text-slate-500">Configura categoría, nombre del servicio y tasa de IVA para las líneas de factura.</p></div>
+        </div>
+        <a href="{% url 'facturacion:crear_tipo_item' %}" class="rounded-xl bg-intu-red px-5 py-3 text-center text-[10px] font-black uppercase tracking-widest text-white hover:bg-red-800"><i class="fas fa-plus mr-2"></i>Registrar tipo</a>
+    </div>
+
+    <section class="overflow-hidden rounded-[2rem] border border-gray-100 bg-white shadow-sm">
+        <div class="overflow-x-auto">
+            <table class="w-full min-w-[700px] text-left">
+                <thead class="bg-slate-50 text-[10px] uppercase tracking-widest text-slate-400"><tr><th class="px-6 py-4">Categoría</th><th class="px-6 py-4">Servicio o ítem</th><th class="px-6 py-4">IVA</th><th class="px-6 py-4"></th></tr></thead>
+                <tbody class="divide-y divide-slate-100">
+                    {% for tipo_item in tipos_items %}
+                    <tr class="text-xs hover:bg-slate-50/70">
+                        <td class="px-6 py-4 font-bold text-slate-700">{{ tipo_item.get_categoria_display }}</td>
+                        <td class="px-6 py-4">{{ tipo_item.nombre_servicio }}</td>
+                        <td class="px-6 py-4 font-black text-intu-blue">{% if tipo_item.tasa_iva %}{{ tipo_item.tasa_iva|floatformat:"-2" }}%{% else %}Exento{% endif %}</td>
+                        <td class="px-6 py-4 text-right"><a href="{% url 'facturacion:editar_tipo_item' tipo_item.pk %}" class="font-black uppercase tracking-widest text-intu-red">Editar</a></td>
+                    </tr>
+                    {% empty %}<tr><td colspan="4" class="px-6 py-14 text-center text-xs font-bold text-slate-400">Todavía no hay tipos de ítems. Registra uno para seleccionarlo al preparar una factura.</td></tr>{% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <p class="border-t border-slate-100 px-6 py-4 text-[11px] text-slate-400">Los cambios al catálogo no alteran las tasas ya guardadas en facturas emitidas.</p>
+    </section>
+</div>
+{% endblock %}

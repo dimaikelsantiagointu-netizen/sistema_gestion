@@ -1,2 +1,9 @@
 {% load static %}
 <script src="{% static 'facturas/back_navigation.js' %}?v=1" defer></script>
+{% if request.resolver_match.url_name != 'lista' %}
+<div class="mb-4 flex justify-end">
+    <a href="{% url 'facturacion:lista' %}" aria-label="Ir al dashboard de Facturación" title="Dashboard de Facturación" class="inline-flex items-center gap-2 rounded-lg border border-intu-blue/20 bg-white px-3 py-2 text-[10px] font-black uppercase tracking-widest text-intu-blue shadow-sm transition hover:bg-blue-50">
+        <i class="fas fa-house"></i><span>Dashboard</span>
+    </a>
+</div>
+{% endif %}
