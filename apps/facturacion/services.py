@@ -3,30 +3,30 @@ from decimal import Decimal
 from django.db import transaction
 
 from .forms import calcular_total_linea
-from .models import DetalleFactura, Factura, SecuenciaFactura, redondear_monto
-
-
-IVA_TASA = Decimal('0.16')
+from .models import (
+    DetalleFactura,
+    Factura,
+    SecuenciaFactura,
+)
 
 
 @transaction.atomic
-def generar_numero_factura(anio):
+def generar_numero_factura():
     secuencia, _ = SecuenciaFactura.objects.select_for_update().get_or_create(
-        anio=anio,
+        serie='global',
         defaults={'ultimo_numero': 0},
     )
     secuencia.ultimo_numero += 1
     secuencia.save(update_fields=['ultimo_numero'])
-    return f'FAC-{anio}-{secuencia.ultimo_numero:06d}'
+    return f'FAC-{secuencia.ultimo_numero:06d}'
 
 
 @transaction.atomic
-def guardar_factura(form, formset):
+def guardar_factura(form, formset, creador):
     factura = form.save(commit=False)
     if factura.pk is None:
-        factura.numero_factura = generar_numero_factura(
-            factura.fecha_emision.year,
-        )
+        factura.creado_por = creador
+        factura.numero_factura = generar_numero_factura()
     factura.save()
     formset.instance = factura
 
@@ -43,6 +43,11 @@ def guardar_factura(form, formset):
         detalle.save()
     formset.save_m2m()
 
+    detalles_factura = DetalleFactura.objects.filter(factura=factura)
+    for detalle in detalles_factura:
+        detalle.full_clean()
+        detalle.save(update_fields=['monto_total', 'monto_iva'])
+
     factura.subtotal = sum(
         DetalleFactura.objects.filter(factura=factura).values_list(
             'monto_total',
@@ -50,7 +55,13 @@ def guardar_factura(form, formset):
         ),
         Decimal('0.00'),
     )
-    factura.iva = redondear_monto(factura.subtotal * IVA_TASA)
+    factura.iva = sum(
+        DetalleFactura.objects.filter(factura=factura).values_list(
+            'monto_iva',
+            flat=True,
+        ),
+        Decimal('0.00'),
+    )
     factura.total = factura.subtotal + factura.iva
     factura.full_clean()
     factura.save(

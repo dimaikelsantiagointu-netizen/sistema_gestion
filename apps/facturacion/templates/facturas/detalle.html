@@ -23,7 +23,8 @@
             <h2 class="mb-5 text-xs font-black uppercase tracking-widest text-intu-blue">Datos fiscales guardados</h2>
             <dl class="grid grid-cols-1 gap-5 sm:grid-cols-2">
                 <div><dt class="text-[10px] font-black uppercase tracking-widest text-slate-400">Fecha de emisión</dt><dd class="mt-1 text-sm font-bold text-slate-700">{{ factura.fecha_emision|date:'d/m/Y' }}</dd></div>
-                <div><dt class="text-[10px] font-black uppercase tracking-widest text-slate-400">RIF</dt><dd class="mt-1 text-sm font-bold text-slate-700">{{ factura.rif }}</dd></div>
+                <div><dt class="text-[10px] font-black uppercase tracking-widest text-slate-400">Creada por</dt><dd class="mt-1 text-sm font-semibold text-slate-700">{% if factura.creado_por %}{{ factura.creado_por.get_full_name|default:factura.creado_por.get_username }}{% else %}No registrado (factura histórica){% endif %}</dd></div>
+                <div><dt class="text-[10px] font-black uppercase tracking-widest text-slate-400">Identificación</dt><dd class="mt-1 text-sm font-bold text-slate-700">{{ factura.rif }}</dd></div>
                 <div class="sm:col-span-2"><dt class="text-[10px] font-black uppercase tracking-widest text-slate-400">Domicilio fiscal</dt><dd class="mt-1 whitespace-pre-line text-sm font-semibold text-slate-700">{{ factura.domicilio_fiscal }}</dd></div>
                 <div><dt class="text-[10px] font-black uppercase tracking-widest text-slate-400">Teléfono</dt><dd class="mt-1 text-sm font-semibold text-slate-700">{{ factura.telefono|default:'—' }}</dd></div>
                 <div><dt class="text-[10px] font-black uppercase tracking-widest text-slate-400">Condiciones de pago</dt><dd class="mt-1 text-sm font-semibold text-slate-700">{{ factura.condiciones_pago|default:'—' }}</dd></div>
@@ -34,7 +35,7 @@
             <h2 class="mb-5 text-xs font-black uppercase tracking-widest text-intu-blue">Totales</h2>
             <dl class="space-y-4 text-sm">
                 <div class="flex justify-between"><dt class="text-slate-500">Subtotal</dt><dd class="font-black">{{ factura.subtotal|moneda_factura }}</dd></div>
-                <div class="flex justify-between"><dt class="text-slate-500">IVA (16%)</dt><dd class="font-black">{{ factura.iva|moneda_factura }}</dd></div>
+                <div class="flex justify-between"><dt class="text-slate-500">IVA total</dt><dd class="font-black">{{ factura.iva|moneda_factura }}</dd></div>
                 <div class="flex justify-between border-t border-slate-100 pt-4"><dt class="font-black uppercase text-intu-blue">Total (Bs.)</dt><dd class="font-black text-intu-blue">{{ factura.total|moneda_factura }}</dd></div>
             </dl>
         </section>
@@ -42,11 +43,11 @@
             <div class="border-b border-slate-100 px-6 py-5"><h2 class="text-xs font-black uppercase tracking-widest text-intu-blue">Ítems</h2></div>
             <div class="overflow-x-auto">
                 <table class="w-full min-w-[700px] text-left">
-                    <thead class="bg-slate-50 text-[10px] uppercase tracking-widest text-slate-400"><tr><th class="px-6 py-4">Cantidad</th><th class="px-6 py-4">Descripción</th><th class="px-6 py-4 text-right">Precio unitario (Bs.)</th><th class="px-6 py-4 text-right">Monto (Bs.)</th></tr></thead>
+                    <thead class="bg-slate-50 text-[10px] uppercase tracking-widest text-slate-400"><tr><th class="px-6 py-4">Cantidad</th><th class="px-6 py-4">Descripción</th><th class="px-6 py-4 text-right">Precio unitario (Bs.)</th><th class="px-6 py-4 text-right">Base (Bs.)</th><th class="px-6 py-4 text-right">IVA aplicado</th></tr></thead>
                     <tbody class="divide-y divide-slate-100">
                         {% for item in factura.items.all %}
-                        <tr class="text-xs"><td class="px-6 py-4">{{ item.cantidad }}</td><td class="px-6 py-4 font-semibold text-slate-700">{{ item.descripcion }}</td><td class="px-6 py-4 text-right">{{ item.precio_unitario|moneda_factura }}</td><td class="px-6 py-4 text-right font-black">{{ item.monto_total|moneda_factura }}</td></tr>
-                        {% empty %}<tr><td colspan="4" class="px-6 py-10 text-center text-xs text-slate-400">Sin ítems.</td></tr>{% endfor %}
+                        <tr class="text-xs"><td class="px-6 py-4">{{ item.cantidad }}</td><td class="px-6 py-4 font-semibold text-slate-700">{{ item.descripcion }}</td><td class="px-6 py-4 text-right">{{ item.precio_unitario|moneda_factura }}</td><td class="px-6 py-4 text-right font-black">{{ item.monto_total|moneda_factura }}</td><td class="px-6 py-4 text-right"><span class="font-bold">{% if item.tasa_iva %}{{ item.tasa_iva|floatformat:"-2" }}%{% else %}Exento{% endif %}</span><br>{{ item.monto_iva|moneda_factura }}</td></tr>
+                        {% empty %}<tr><td colspan="5" class="px-6 py-10 text-center text-xs text-slate-400">Sin ítems.</td></tr>{% endfor %}
                     </tbody>
                 </table>
             </div>

@@ -1,15 +1,49 @@
+import base64
+import re
+import zlib
+from io import BytesIO
 from decimal import Decimal
 
+from django import forms
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.exceptions import ValidationError
-from django.test import TestCase
+from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
+from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
+from openpyxl import load_workbook
 
 from apps.recibos.models import Recibo
 
-from .forms import DetalleFacturaForm, DetalleFacturaFormSet, FacturaForm
-from .models import DetalleFactura, Factura, MAX_DESCRIPTION_LENGTH
+from .forms import (
+    CONDICIONES_PAGO_CHOICES,
+    DetalleFacturaForm,
+    DetalleFacturaFormSet,
+    FacturaForm,
+    MAX_ITEMS_PER_FACTURA,
+)
+from .models import (
+    ClienteFactura,
+    DetalleFactura,
+    Factura,
+    MAX_DESCRIPTION_LENGTH,
+    SecuenciaFactura,
+    TipoItemFactura,
+)
+from .services import generar_numero_factura
+
+
+def extraer_texto_pdf(contenido):
+    streams = re.findall(
+        rb'stream\r?\n(.*?)endstream',
+        contenido,
+        re.DOTALL,
+    )
+    return b''.join(
+        zlib.decompress(base64.a85decode(stream, adobe=True))
+        for stream in streams
+    )
 
 
 class FacturacionTests(TestCase):
@@ -50,20 +84,28 @@ class FacturacionTests(TestCase):
         return Recibo.objects.create(**data)
 
     def datos_factura(self, **overrides):
+        tipo_item, _ = TipoItemFactura.objects.get_or_create(
+            categoria='servicios',
+            nombre_servicio='Servicio de prueba',
+            defaults={'tasa_iva': Decimal('16.00')},
+        )
         data = {
             'fecha_emision': '2026-11-29',
             'razon_social': 'Cliente de prueba',
             'tipo_identificacion': 'J',
             'rif': '12345678-9',
             'tiene_recibo': 'no',
+            'usar_cliente': 'no',
+            'cliente_existente': '',
             'domicilio_fiscal': 'Domicilio fiscal de prueba',
-            'telefono': '',
-            'condiciones_pago': '',
+            'telefono': '555-0100',
+            'condiciones_pago': 'credito',
             'recibo_pago': '',
             'items-TOTAL_FORMS': '1',
             'items-INITIAL_FORMS': '0',
             'items-MIN_NUM_FORMS': '1',
             'items-MAX_NUM_FORMS': '1000',
+            'items-0-tipo_item': str(tipo_item.pk),
             'items-0-cantidad': '1.50',
             'items-0-descripcion': 'Servicio de prueba',
             'items-0-precio_unitario': '0.03',
@@ -83,11 +125,19 @@ class FacturacionTests(TestCase):
             403,
             self.client.get(reverse('facturacion:lista')).status_code,
         )
+        self.assertEqual(
+            403,
+            self.client.get(reverse('facturacion:tipos_items')).status_code,
+        )
 
         self.client.force_login(self.crear_usuario('admin-user', rol='admin'))
         self.assertEqual(
             200,
             self.client.get(reverse('facturacion:lista')).status_code,
+        )
+        self.assertEqual(
+            200,
+            self.client.get(reverse('facturacion:tipos_items')).status_code,
         )
 
     def test_admin_requires_facturacion_module_permission(self):
@@ -116,6 +166,8 @@ class FacturacionTests(TestCase):
                 razon_social=f'Cliente de prueba {index + 1}',
                 rif='J-12345678-9',
                 domicilio_fiscal='Domicilio fiscal de prueba',
+                telefono='555-0100',
+                condiciones_pago='credito',
             )
         self.client.force_login(
             self.crear_usuario('list-admin', rol='admin'),
@@ -140,8 +192,279 @@ class FacturacionTests(TestCase):
         self.assertContains(response, 'page_size=10')
         self.assertContains(response, 'page=1')
 
+    def test_invoice_exports_include_all_matching_dates(self):
+        for number, date, name, total in (
+            ('EXPORT-001', '2026-11-01', 'Cliente uno', Decimal('123.45')),
+            ('EXPORT-002', '2026-11-30', 'Cliente dos', Decimal('678.90')),
+            ('EXPORT-003', '2026-12-01', 'Cliente fuera', Decimal('50.00')),
+        ):
+            Factura.objects.create(
+                numero_factura=number,
+                fecha_emision=date,
+                razon_social=name,
+                rif='J-12345678-9',
+                domicilio_fiscal='Domicilio de exportación',
+                telefono='555-0100',
+                condiciones_pago='credito',
+                total=total,
+            )
+
+        self.client.force_login(
+            self.crear_usuario('export-admin', rol='admin'),
+        )
+        filters = {
+            'fecha_desde': '2026-11-01',
+            'fecha_hasta': '2026-11-30',
+        }
+
+        dashboard = self.client.get(reverse('facturacion:lista'), filters)
+        self.assertEqual(200, dashboard.status_code)
+        self.assertContains(
+            dashboard,
+            f'formaction="{reverse("facturacion:exportar_excel")}"',
+        )
+        self.assertContains(
+            dashboard,
+            f'formaction="{reverse("facturacion:exportar_pdf")}"',
+        )
+
+        excel_response = self.client.get(
+            reverse('facturacion:exportar_excel'),
+            filters,
+        )
+        self.assertEqual(200, excel_response.status_code)
+        self.assertEqual(
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            excel_response['Content-Type'],
+        )
+        workbook = load_workbook(BytesIO(excel_response.content))
+        rows = list(workbook.active.values)
+        self.assertEqual(
+            (
+                'Número de factura',
+                'Fecha de emisión',
+                'Cliente',
+                'Identificación',
+                'Monto total (Bs.)',
+            ),
+            rows[0],
+        )
+        self.assertEqual(
+            {'EXPORT-001', 'EXPORT-002'},
+            {row[0] for row in rows[1:]},
+        )
+        self.assertNotIn('EXPORT-003', {row[0] for row in rows[1:]})
+        totals_by_number = {row[0]: row[4] for row in rows[1:]}
+        self.assertEqual(123.45, totals_by_number['EXPORT-001'])
+
+        pdf_response = self.client.get(
+            reverse('facturacion:exportar_pdf'),
+            filters,
+        )
+        self.assertEqual(200, pdf_response.status_code)
+        self.assertEqual('application/pdf', pdf_response['Content-Type'])
+        self.assertTrue(pdf_response.content.startswith(b'%PDF'))
+        self.assertIn('facturas_', pdf_response['Content-Disposition'])
+        pdf_text = extraer_texto_pdf(pdf_response.content)
+        self.assertIn(b'EXPORT-001', pdf_text)
+        self.assertIn(b'Cliente uno', pdf_text)
+        self.assertIn(b'123,45', pdf_text)
+        self.assertNotIn(b'EXPORT-003', pdf_text)
+
+    def test_invoice_dashboard_summarizes_unique_invoices_with_date_filters(self):
+        service_type = TipoItemFactura.objects.create(
+            categoria='servicios',
+            nombre_servicio='Servicio para resumen',
+            tasa_iva=Decimal('16.00'),
+        )
+        sale_type = TipoItemFactura.objects.create(
+            categoria='venta',
+            nombre_servicio='Venta para resumen',
+            tasa_iva=Decimal('8.00'),
+        )
+
+        def create_invoice(number, date, payment_condition):
+            return Factura.objects.create(
+                numero_factura=number,
+                fecha_emision=date,
+                razon_social='Cliente de resumen',
+                rif='J-12345678-9',
+                domicilio_fiscal='Domicilio de resumen',
+                telefono='555-0100',
+                condiciones_pago=payment_condition,
+            )
+
+        service_invoice = create_invoice(
+            'DASH-001',
+            '2026-11-10',
+            'credito',
+        )
+        for item_type, description in (
+            (service_type, 'Servicio uno'),
+            (service_type, 'Servicio dos'),
+            (sale_type, 'Venta uno'),
+        ):
+            DetalleFactura.objects.create(
+                factura=service_invoice,
+                tipo_item=item_type,
+                cantidad=Decimal('1.00'),
+                descripcion=description,
+                precio_unitario=Decimal('10.00'),
+            )
+
+        sale_invoice = create_invoice(
+            'DASH-002',
+            '2026-11-25',
+            'de_contado',
+        )
+        DetalleFactura.objects.create(
+            factura=sale_invoice,
+            tipo_item=sale_type,
+            cantidad=Decimal('1.00'),
+            descripcion='Venta dos',
+            precio_unitario=Decimal('10.00'),
+        )
+
+        out_of_range_invoice = create_invoice(
+            'DASH-003',
+            '2026-12-01',
+            'anticipo',
+        )
+        DetalleFactura.objects.create(
+            factura=out_of_range_invoice,
+            tipo_item=service_type,
+            cantidad=Decimal('1.00'),
+            descripcion='Servicio fuera del rango',
+            precio_unitario=Decimal('10.00'),
+        )
+
+        self.client.force_login(
+            self.crear_usuario('dashboard-admin', rol='admin'),
+        )
+        response = self.client.get(
+            reverse('facturacion:lista'),
+            {
+                'fecha_desde': '2026-11-01',
+                'fecha_hasta': '2026-11-30',
+            },
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertEqual(2, response.context['total_facturas'])
+        self.assertEqual(
+            {
+                'Crédito': 1,
+                'De contado': 1,
+                'Anticipo': 0,
+            },
+            {
+                item['label']: item['cantidad']
+                for item in response.context['facturas_por_condicion']
+            },
+        )
+        self.assertNotContains(response, 'Sin especificar')
+        self.assertEqual(
+            {
+                'Servicios': 1,
+                'Venta': 2,
+                'Arrendamiento': 0,
+            },
+            {
+                item['label']: item['cantidad']
+                for item in response.context['facturas_por_tipo']
+            },
+        )
+
+    def test_dashboard_can_filter_by_payment_and_service_type(self):
+        service_type = TipoItemFactura.objects.create(
+            categoria='servicios',
+            nombre_servicio='Servicio para filtrar',
+            tasa_iva=Decimal('16.00'),
+        )
+        sale_type = TipoItemFactura.objects.create(
+            categoria='venta',
+            nombre_servicio='Venta para filtrar',
+            tasa_iva=Decimal('8.00'),
+        )
+
+        def create_invoice(number, payment_condition):
+            return Factura.objects.create(
+                numero_factura=number,
+                razon_social='Cliente de filtros',
+                rif='J-12345678-9',
+                domicilio_fiscal='Domicilio de filtros',
+                telefono='555-0100',
+                condiciones_pago=payment_condition,
+            )
+
+        credit_service_invoice = create_invoice('FILTER-001', 'credito')
+        for description in ('Servicio uno', 'Servicio dos'):
+            DetalleFactura.objects.create(
+                factura=credit_service_invoice,
+                tipo_item=service_type,
+                cantidad=Decimal('1.00'),
+                descripcion=description,
+                precio_unitario=Decimal('10.00'),
+            )
+
+        credit_sale_invoice = create_invoice('FILTER-002', 'credito')
+        DetalleFactura.objects.create(
+            factura=credit_sale_invoice,
+            tipo_item=sale_type,
+            cantidad=Decimal('1.00'),
+            descripcion='Venta',
+            precio_unitario=Decimal('10.00'),
+        )
+
+        cash_service_invoice = create_invoice('FILTER-003', 'de_contado')
+        DetalleFactura.objects.create(
+            factura=cash_service_invoice,
+            tipo_item=service_type,
+            cantidad=Decimal('1.00'),
+            descripcion='Servicio de contado',
+            precio_unitario=Decimal('10.00'),
+        )
+
+        self.client.force_login(
+            self.crear_usuario('dashboard-filter-admin', rol='admin'),
+        )
+        response = self.client.get(
+            reverse('facturacion:lista'),
+            {
+                'condicion_pago': 'credito',
+                'tipo_servicio': 'servicios',
+            },
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertEqual(1, response.context['total_facturas'])
+        self.assertEqual(
+            [credit_service_invoice.pk],
+            list(
+                invoice.pk
+                for invoice in response.context['pagina'].object_list
+            ),
+        )
+        self.assertEqual(
+            1,
+            next(
+                item['cantidad']
+                for item in response.context['facturas_por_condicion']
+                if item['label'] == 'Crédito'
+            ),
+        )
+        self.assertEqual(
+            1,
+            next(
+                item['cantidad']
+                for item in response.context['facturas_por_tipo']
+                if item['label'] == 'Servicios'
+            ),
+        )
+
     def test_creates_invoice_with_server_calculated_decimal_totals(self):
-        self.client.force_login(self.crear_usuario('billing-admin', rol='admin'))
+        creator = self.crear_usuario('billing-admin', rol='admin')
+        self.client.force_login(creator)
 
         response = self.client.post(
             reverse('facturacion:crear'),
@@ -151,24 +474,159 @@ class FacturacionTests(TestCase):
         self.assertEqual(302, response.status_code)
         invoice = Factura.objects.get()
         item = invoice.items.get()
-        self.assertEqual('FAC-2026-000001', invoice.numero_factura)
+        self.assertEqual('FAC-000001', invoice.numero_factura)
+        self.assertEqual(creator.pk, invoice.creado_por_id)
         self.assertEqual(Decimal('0.05'), item.monto_total)
         self.assertEqual(Decimal('0.05'), invoice.subtotal)
         self.assertEqual(Decimal('0.01'), invoice.iva)
         self.assertEqual(Decimal('0.06'), invoice.total)
+        detail_response = self.client.get(
+            reverse('facturacion:detalle', args=[invoice.pk]),
+        )
+        self.assertContains(detail_response, creator.username)
+
+        next_response = self.client.post(
+            reverse('facturacion:crear'),
+            self.datos_factura(fecha_emision='2027-01-02'),
+        )
+        self.assertEqual(302, next_response.status_code)
+        next_invoice = Factura.objects.get(fecha_emision='2027-01-02')
+        self.assertEqual('FAC-000002', next_invoice.numero_factura)
+
+    def test_invoice_calculates_each_item_iva_and_sums_tax_amounts(self):
+        types = [
+            TipoItemFactura.objects.create(
+                categoria='servicios',
+                nombre_servicio='Servicio gravado',
+                tasa_iva=Decimal('16.00'),
+            ),
+            TipoItemFactura.objects.create(
+                categoria='venta',
+                nombre_servicio='Venta reducida',
+                tasa_iva=Decimal('8.00'),
+            ),
+            TipoItemFactura.objects.create(
+                categoria='arrendamiento',
+                nombre_servicio='Arrendamiento exento',
+                tasa_iva=Decimal('0.00'),
+            ),
+        ]
+        self.client.force_login(
+            self.crear_usuario('mixed-tax-admin', rol='admin'),
+        )
+        data = self.datos_factura(
+            **{
+                'items-TOTAL_FORMS': '3',
+                'items-INITIAL_FORMS': '0',
+                'items-0-tipo_item': str(types[0].pk),
+                'items-0-descripcion': 'Servicio gravado',
+                'items-0-cantidad': '1.00',
+                'items-0-precio_unitario': '100.00',
+                'items-1-tipo_item': str(types[1].pk),
+                'items-1-descripcion': 'Venta reducida',
+                'items-1-cantidad': '1.00',
+                'items-1-precio_unitario': '100.00',
+                'items-2-tipo_item': str(types[2].pk),
+                'items-2-descripcion': 'Arrendamiento exento',
+                'items-2-cantidad': '1.00',
+                'items-2-precio_unitario': '100.00',
+            },
+        )
+
+        response = self.client.post(reverse('facturacion:crear'), data)
+
+        self.assertEqual(302, response.status_code)
+        invoice = Factura.objects.get()
+        details = {
+            detail.descripcion: detail
+            for detail in invoice.items.all()
+        }
+        self.assertEqual(set([
+            'Servicio gravado',
+            'Venta reducida',
+            'Arrendamiento exento',
+        ]), set(details))
+        self.assertEqual(
+            Decimal('16.00'),
+            details['Servicio gravado'].monto_iva,
+        )
+        self.assertEqual(
+            Decimal('8.00'),
+            details['Venta reducida'].monto_iva,
+        )
+        self.assertEqual(
+            Decimal('0.00'),
+            details['Arrendamiento exento'].monto_iva,
+        )
+        self.assertEqual(Decimal('300.00'), invoice.subtotal)
+        self.assertEqual(Decimal('24.00'), invoice.iva)
+        self.assertEqual(Decimal('324.00'), invoice.total)
+
+        types[0].tasa_iva = Decimal('8.00')
+        types[0].save(update_fields=['tasa_iva'])
+        details['Servicio gravado'].refresh_from_db()
+        invoice.refresh_from_db()
+        self.assertEqual(
+            Decimal('16.00'),
+            details['Servicio gravado'].tasa_iva,
+        )
+        self.assertEqual(Decimal('24.00'), invoice.iva)
+        edit_response = self.client.get(
+            reverse('facturacion:editar', args=[invoice.pk]),
+        )
+        self.assertContains(edit_response, 'data-tasa-iva="0"')
+
+    def test_item_type_catalog_can_be_registered_and_is_linked_from_invoice_list(self):
+        self.client.force_login(
+            self.crear_usuario('type-catalog-admin', rol='admin'),
+        )
+
+        response = self.client.post(
+            reverse('facturacion:crear_tipo_item'),
+            {
+                'categoria': 'servicios',
+                'nombre_servicio': 'Servicio de prueba',
+                'tasa_iva': '8.00',
+            },
+        )
+
+        self.assertRedirects(
+            response,
+            reverse('facturacion:tipos_items'),
+        )
+        tipo_item = TipoItemFactura.objects.get()
+        self.assertEqual(Decimal('8.00'), tipo_item.tasa_iva)
+        self.assertContains(
+            self.client.get(reverse('facturacion:tipos_items')),
+            'Servicio de prueba',
+        )
+        self.assertContains(
+            self.client.get(reverse('facturacion:lista')),
+            'Tipos de ítems',
+        )
 
     def test_editing_invoice_deletes_selected_existing_item(self):
+        item_type = TipoItemFactura.objects.create(
+            categoria='servicios',
+            nombre_servicio='Servicio para eliminar prueba',
+            tasa_iva=Decimal('16.00'),
+        )
+        creator = self.crear_usuario('original-invoice-creator', rol='admin')
         invoice = Factura.objects.create(
+            creado_por=creator,
             numero_factura='FAC-2026-000001',
             razon_social='Cliente',
             rif='J-12345678-9',
             domicilio_fiscal='Domicilio',
+            telefono='555-0100',
+            condiciones_pago='credito',
             subtotal=Decimal('30.00'),
             iva=Decimal('4.80'),
             total=Decimal('34.80'),
         )
         item_to_delete = DetalleFactura.objects.create(
             factura=invoice,
+            tipo_item=item_type,
             cantidad=Decimal('1.00'),
             descripcion='Ítem para eliminar',
             precio_unitario=Decimal('10.00'),
@@ -176,6 +634,7 @@ class FacturacionTests(TestCase):
         )
         remaining_item = DetalleFactura.objects.create(
             factura=invoice,
+            tipo_item=item_type,
             cantidad=Decimal('2.00'),
             descripcion='Ítem que permanece',
             precio_unitario=Decimal('10.00'),
@@ -190,18 +649,20 @@ class FacturacionTests(TestCase):
                 'tipo_identificacion': 'J',
                 'rif': '12345678-9',
                 'domicilio_fiscal': 'Domicilio',
-                'telefono': '',
-                'condiciones_pago': '',
+                'telefono': '555-0100',
+                'condiciones_pago': 'credito',
                 'items-TOTAL_FORMS': '2',
                 'items-INITIAL_FORMS': '2',
                 'items-MIN_NUM_FORMS': '1',
                 'items-MAX_NUM_FORMS': '1000',
                 'items-0-id': str(item_to_delete.pk),
+                'items-0-tipo_item': str(item_type.pk),
                 'items-0-cantidad': '1.00',
                 'items-0-descripcion': 'Ítem para eliminar',
                 'items-0-precio_unitario': '10.00',
                 'items-0-DELETE': 'on',
                 'items-1-id': str(remaining_item.pk),
+                'items-1-tipo_item': str(item_type.pk),
                 'items-1-cantidad': '2.00',
                 'items-1-descripcion': 'Ítem que permanece',
                 'items-1-precio_unitario': '10.00',
@@ -213,6 +674,7 @@ class FacturacionTests(TestCase):
             reverse('facturacion:detalle', args=[invoice.pk]),
         )
         invoice.refresh_from_db()
+        self.assertEqual(creator.pk, invoice.creado_por_id)
         self.assertFalse(
             DetalleFactura.objects.filter(pk=item_to_delete.pk).exists(),
         )
@@ -276,7 +738,16 @@ class FacturacionTests(TestCase):
 
         response = self.client.get(reverse('facturacion:crear'))
         self.assertEqual('no', response.context['form']['tiene_recibo'].value())
+        self.assertEqual(
+            'no',
+            response.context['form']['usar_cliente'].value(),
+        )
         self.assertContains(response, '¿Tiene recibo asociado?')
+        self.assertContains(response, 'Seleccionar desde cliente')
+        self.assertContains(
+            response,
+            f'href="{reverse("facturacion:clientes")}"',
+        )
         self.assertContains(response, 'data-tiene-recibo="si"')
         self.assertContains(response, 'style="display:none"')
         html = response.content
@@ -311,6 +782,168 @@ class FacturacionTests(TestCase):
         self.assertEqual(302, response.status_code)
         self.assertEqual('V-12345678', Factura.objects.get().rif)
 
+    def test_registered_customer_prefills_manual_invoice_and_foreign_id(self):
+        self.client.force_login(
+            self.crear_usuario('customer-admin', rol='admin'),
+        )
+        response = self.client.post(
+            reverse('facturacion:crear_cliente'),
+            {
+                'razon_social': 'Cliente extranjero',
+                'tipo_identificacion': 'E',
+                'rif': 'AB123CD',
+                'domicilio_fiscal': 'Dirección registrada',
+                'telefono': '555-0100',
+            },
+        )
+        self.assertRedirects(response, reverse('facturacion:clientes'))
+        cliente = ClienteFactura.objects.get()
+        self.assertEqual('E-AB123CD', cliente.rif)
+
+        response = self.client.get(reverse('facturacion:lista'))
+        self.assertContains(response, 'Seleccionar cliente')
+
+        response = self.client.get(reverse('facturacion:clientes'))
+        self.assertContains(response, f'?cliente={cliente.pk}')
+        self.assertContains(
+            response,
+            f'href="{reverse("facturacion:lista")}"',
+        )
+        self.assertContains(response, 'Ir al dashboard de Facturación')
+
+        response = self.client.get(
+            reverse('facturacion:crear'),
+            {'cliente': cliente.pk},
+        )
+        self.assertEqual(200, response.status_code)
+        form = response.context['form']
+        self.assertEqual('Cliente extranjero', form.initial['razon_social'])
+        self.assertEqual('E', form.initial['tipo_identificacion'])
+        self.assertEqual('AB123CD', form.initial['rif'])
+        self.assertEqual('si', form.initial['usar_cliente'])
+        self.assertEqual(cliente.pk, form.initial['cliente_existente'])
+        self.assertEqual(
+            'Dirección registrada',
+            form.initial['domicilio_fiscal'],
+        )
+        self.assertContains(response, 'Seleccionar desde cliente')
+        self.assertContains(
+            response,
+            f'href="{reverse("facturacion:clientes")}"',
+        )
+        self.assertContains(response, 'client-source-notice')
+
+        response = self.client.post(
+            reverse('facturacion:crear'),
+            self.datos_factura(
+                razon_social='Cliente extranjero',
+                tipo_identificacion='E',
+                rif='AB123CD',
+                domicilio_fiscal='Dirección registrada',
+                telefono='555-0100',
+            ),
+        )
+        self.assertEqual(302, response.status_code)
+        factura = Factura.objects.get()
+        self.assertEqual('E-AB123CD', factura.rif)
+        self.assertIsNone(factura.recibo_pago_id)
+
+        cliente.razon_social = 'Nombre actualizado'
+        cliente.save()
+        factura.refresh_from_db()
+        self.assertEqual('Cliente extranjero', factura.razon_social)
+
+    def test_selecting_existing_customer_requires_a_customer(self):
+        form = FacturaForm(data=self.datos_factura(
+            usar_cliente='si',
+            cliente_existente='',
+        ))
+
+        self.assertFalse(form.is_valid())
+        self.assertIn('cliente_existente', form.errors)
+
+    def test_customer_search_combines_filters_and_preserves_them_across_pages(self):
+        for index in range(12):
+            ClienteFactura.objects.create(
+                razon_social=f'Empresa registrada {index + 1}',
+                rif=f'E-CLI{index:04d}',
+                telefono=f'555-12{index:02d}',
+                domicilio_fiscal=f'Av Central, local {index + 1}',
+            )
+        self.client.force_login(
+            self.crear_usuario('customer-search-admin', rol='admin'),
+        )
+
+        response = self.client.get(
+            reverse('facturacion:clientes'),
+            {
+                'q': 'Central',
+                'razon_social': 'Empresa registrada',
+                'telefono': '555-12',
+                'domicilio_fiscal': 'Av Central',
+                'page': '2',
+            },
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertEqual(12, response.context['pagina'].paginator.count)
+        self.assertEqual(2, len(response.context['pagina'].object_list))
+        self.assertContains(response, 'razon_social=Empresa+registrada')
+        self.assertContains(response, 'telefono=555-12')
+        self.assertContains(response, 'domicilio_fiscal=Av+Central')
+        self.assertContains(response, 'q=Central')
+
+        response = self.client.get(
+            reverse('facturacion:clientes'),
+            {'rif': 'E-CLI0001'},
+        )
+        self.assertEqual(1, response.context['pagina'].paginator.count)
+        self.assertContains(response, 'E-CLI0001')
+
+    def test_payment_condition_is_a_dropdown_with_only_supported_new_values(self):
+        form = FacturaForm()
+
+        self.assertEqual(
+            list(CONDICIONES_PAGO_CHOICES),
+            list(form.fields['condiciones_pago'].choices)[1:],
+        )
+        self.assertIsInstance(
+            form.fields['condiciones_pago'].widget,
+            forms.Select,
+        )
+
+        valid_form = FacturaForm(data=self.datos_factura(
+            condiciones_pago='de_contado',
+        ))
+        self.assertTrue(valid_form.is_valid(), valid_form.errors)
+        invalid_form = FacturaForm(data=self.datos_factura(
+            condiciones_pago='pago inventado',
+        ))
+        self.assertFalse(invalid_form.is_valid())
+        self.assertIn('condiciones_pago', invalid_form.errors)
+
+    def test_invoice_requires_phone_and_payment_condition(self):
+        form = FacturaForm(data=self.datos_factura(
+            telefono='',
+            condiciones_pago='',
+        ))
+
+        self.assertFalse(form.is_valid())
+        self.assertIn('telefono', form.errors)
+        self.assertIn('condiciones_pago', form.errors)
+
+    def test_every_invoice_detail_field_is_required(self):
+        form = DetalleFacturaForm(data={
+            'tipo_item': '',
+            'cantidad': '',
+            'descripcion': '',
+            'precio_unitario': '',
+        })
+
+        self.assertFalse(form.is_valid())
+        for field in ('tipo_item', 'cantidad', 'descripcion', 'precio_unitario'):
+            self.assertIn(field, form.errors)
+
     def test_a_receipt_can_only_be_used_by_one_invoice(self):
         receipt = self.crear_recibo()
         first = Factura.objects.create(
@@ -319,6 +952,8 @@ class FacturacionTests(TestCase):
             razon_social='Cliente',
             rif='J-12345678-9',
             domicilio_fiscal='Domicilio',
+            telefono='555-0100',
+            condiciones_pago='credito',
         )
         first.full_clean()
 
@@ -328,6 +963,8 @@ class FacturacionTests(TestCase):
             razon_social='Cliente',
             rif='J-12345678-9',
             domicilio_fiscal='Domicilio',
+            telefono='555-0100',
+            condiciones_pago='credito',
         )
         with self.assertRaises(ValidationError):
             second.full_clean()
@@ -347,6 +984,8 @@ class FacturacionTests(TestCase):
             'tipo_identificacion': 'J',
             'rif': '12345678',
             'domicilio_fiscal': 'Domicilio',
+            'telefono': '555-0100',
+            'condiciones_pago': 'credito',
             'recibo_pago': '',
         })
         self.assertFalse(invalid_rif_form.is_valid())
@@ -358,7 +997,11 @@ class FacturacionTests(TestCase):
             'tipo_identificacion': 'V',
             'rif': '12345678',
             'tiene_recibo': 'no',
+            'usar_cliente': 'no',
+            'cliente_existente': '',
             'domicilio_fiscal': 'Domicilio',
+            'telefono': '555-0100',
+            'condiciones_pago': 'credito',
             'recibo_pago': '',
         })
         self.assertTrue(valid_cedula_form.is_valid())
@@ -406,12 +1049,14 @@ class FacturacionTests(TestCase):
         self.assertNotContains(response, str(invoiced.numero_recibo))
         self.assertNotContains(response, str(cancelled.numero_recibo))
 
-    def test_print_view_uses_decimal_venezuelan_format_and_ten_minimum_rows(self):
+    def test_print_view_returns_clean_invoice_pdf(self):
         invoice = Factura.objects.create(
             numero_factura='FAC-2026-000001',
             razon_social='Cliente',
             rif='J-12345678-9',
             domicilio_fiscal='Domicilio',
+            telefono='555-0100',
+            condiciones_pago='credito',
             subtotal=Decimal('1234567.89'),
             iva=Decimal('197530.86'),
             total=Decimal('1432098.75'),
@@ -430,8 +1075,64 @@ class FacturacionTests(TestCase):
         )
 
         self.assertEqual(200, response.status_code)
-        self.assertContains(response, '1.234.567,89')
-        self.assertEqual(9, len(response.context['filas_vacias']))
+        self.assertEqual('application/pdf', response['Content-Type'])
+        self.assertTrue(response.content.startswith(b'%PDF'))
+        self.assertIn(b'/MediaBox [ 0 0 612 792 ]', response.content)
+        pdf_text = extraer_texto_pdf(response.content)
+        self.assertIn(b'FAC-2026-000001', pdf_text)
+        self.assertIn(b'Cliente', pdf_text)
+        self.assertIn(
+            invoice.fecha_emision.strftime('%d/%m/%Y').encode(),
+            pdf_text,
+        )
+        self.assertIn(b'1.234.567,89', pdf_text)
+        self.assertNotIn(b'127.0.0.1', pdf_text)
+        self.assertNotIn(b'http', pdf_text)
+        self.assertNotIn(b'Generado:', pdf_text)
+
+    def test_print_view_refuses_legacy_invoice_with_more_than_fifteen_items(self):
+        invoice = Factura.objects.create(
+            numero_factura='FAC-LEGACY-OVER-LIMIT',
+            razon_social='Cliente',
+            rif='J-12345678-9',
+            domicilio_fiscal='Domicilio',
+            telefono='555-0100',
+            condiciones_pago='credito',
+        )
+        for index in range(MAX_ITEMS_PER_FACTURA + 1):
+            DetalleFactura.objects.create(
+                factura=invoice,
+                cantidad=Decimal('1.00'),
+                descripcion=f'Ítem {index + 1}',
+                precio_unitario=Decimal('10.00'),
+            )
+        self.client.force_login(self.crear_usuario('print-limit-admin', rol='admin'))
+
+        response = self.client.get(
+            reverse('facturacion:imprimir', args=[invoice.pk]),
+            follow=True,
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertContains(response, 'supera el límite de 15 ítems')
+
+    def test_detail_formset_rejects_more_than_fifteen_items(self):
+        formset = DetalleFacturaFormSet(
+            data={
+                'items-TOTAL_FORMS': str(MAX_ITEMS_PER_FACTURA + 1),
+                'items-INITIAL_FORMS': '0',
+                'items-MIN_NUM_FORMS': '1',
+                'items-MAX_NUM_FORMS': '1000',
+            },
+            instance=Factura(),
+            prefix='items',
+        )
+
+        self.assertFalse(formset.is_valid())
+        self.assertIn(
+            str(MAX_ITEMS_PER_FACTURA),
+            str(formset.non_form_errors()),
+        )
 
     def test_detail_formset_requires_at_least_one_item(self):
         formset = DetalleFacturaFormSet(
@@ -449,3 +1150,40 @@ class FacturacionTests(TestCase):
         )
 
         self.assertFalse(formset.is_valid())
+
+
+class FacturaSequenceMigrationTests(TransactionTestCase):
+    migrate_from = ('facturacion', '0006_factura_creado_por')
+    migrate_to = ('facturacion', '0007_factura_global_sequence')
+
+    def setUp(self):
+        super().setUp()
+        executor = MigrationExecutor(connection)
+        executor.migrate([self.migrate_from])
+        old_apps = executor.loader.project_state(
+            [self.migrate_from],
+        ).apps
+        SecuenciaFactura = old_apps.get_model(
+            'facturacion',
+            'SecuenciaFactura',
+        )
+        SecuenciaFactura.objects.create(anio=2025, ultimo_numero=9)
+        SecuenciaFactura.objects.create(anio=2026, ultimo_numero=4)
+
+        executor = MigrationExecutor(connection)
+        executor.migrate([self.migrate_to])
+
+    def tearDown(self):
+        executor = MigrationExecutor(connection)
+        executor.migrate(executor.loader.graph.leaf_nodes())
+        super().tearDown()
+
+    def test_global_counter_continues_after_previous_year_sequences(self):
+        self.assertEqual('FAC-000014', generar_numero_factura())
+        self.assertEqual(
+            {('2025', 9), ('2026', 4), ('global', 14)},
+            set(SecuenciaFactura.objects.values_list(
+                'serie',
+                'ultimo_numero',
+            )),
+        )

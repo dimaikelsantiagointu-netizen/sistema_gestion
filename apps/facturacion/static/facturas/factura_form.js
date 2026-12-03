@@ -6,11 +6,19 @@
 
     const emptyTemplate = document.getElementById('empty-item-template');
     const addButton = document.getElementById('add-item');
+    const maxForms = Number(
+        form.querySelector('#id_items-MAX_NUM_FORMS')?.value || 15
+    );
     const receiptToggle = form.querySelector('#id_tiene_recibo');
     const receiptChoiceButtons = form.querySelectorAll('[data-tiene-recibo]');
     const receiptOptions = document.getElementById('receipt-options');
     const receiptField = form.querySelector('#id_recibo_pago');
     const receiptSourceNotice = document.getElementById('receipt-source-notice');
+    const catalogElement = document.getElementById('tipos-items-data');
+    const itemCatalog = new Map(
+        JSON.parse(catalogElement?.textContent || '[]')
+            .map((item) => [String(item.id), item])
+    );
 
     function scaledValue(rawValue, decimalPlaces) {
         const value = (rawValue || '').trim();
@@ -32,6 +40,7 @@
 
     function updateTotals() {
         let subtotalCents = 0n;
+        let ivaCents = 0n;
         rowsContainer.querySelectorAll('[data-item-row]').forEach((row) => {
             const deleted = row.querySelector('input[name$="-DELETE"]');
             if (deleted && deleted.checked) return;
@@ -46,18 +55,53 @@
             );
             if (quantity === null || priceCents === null) {
                 row.querySelector('[data-line-total]').textContent = '0,00';
+                row.querySelector('[data-line-iva]').textContent = '0,00';
                 return;
             }
 
             const lineCents = (quantity * priceCents + 50n) / 100n;
+            const rate = BigInt(Math.round(Number(row.dataset.tasaIva || '16')));
+            const lineIvaCents = (lineCents * rate + 50n) / 100n;
             subtotalCents += lineCents;
+            ivaCents += lineIvaCents;
             row.querySelector('[data-line-total]').textContent = formatCents(lineCents);
+            row.querySelector('[data-line-iva]').textContent = formatCents(lineIvaCents);
+            row.querySelector('[data-line-iva-rate]').textContent =
+                rate === 0n ? 'Exento' : `${rate}%`;
         });
 
-        const ivaCents = (subtotalCents * 16n + 50n) / 100n;
         document.getElementById('subtotal-preview').textContent = formatCents(subtotalCents);
         document.getElementById('iva-preview').textContent = formatCents(ivaCents);
         document.getElementById('total-preview').textContent = formatCents(subtotalCents + ivaCents);
+    }
+
+    function updateAddButton() {
+        if (!addButton) return;
+        const activeRows = Array.from(
+            rowsContainer.querySelectorAll('[data-item-row]')
+        ).filter((row) => {
+            const deleteInput = row.querySelector('input[name$="-DELETE"]');
+            return !deleteInput || !deleteInput.checked;
+        }).length;
+        addButton.disabled = activeRows >= maxForms;
+        addButton.setAttribute('aria-disabled', String(addButton.disabled));
+    }
+
+    function bindCatalogSelections(container) {
+        container.querySelectorAll('select[name$="-tipo_item"]').forEach((select) => {
+            select.addEventListener('change', () => {
+                const row = select.closest('[data-item-row]');
+                const tipoItem = itemCatalog.get(select.value);
+                const descripcion = row.querySelector('input[name$="-descripcion"]');
+                if (tipoItem) {
+                    row.dataset.tasaIva = tipoItem.tasa_iva;
+                    descripcion.value = tipoItem.nombre;
+                } else {
+                    row.dataset.tasaIva = '16.00';
+                }
+                updateTotals();
+            });
+        });
     }
 
     if (receiptToggle && receiptChoiceButtons.length) {
@@ -104,12 +148,14 @@
                     row.remove();
                     reindexExtraForms(initialForms);
                     updateTotals();
+                    updateAddButton();
                     return;
                 }
 
                 deleteInput.checked = true;
                 row.style.display = 'none';
                 updateTotals();
+                updateAddButton();
             });
         });
     }
@@ -143,18 +189,23 @@
 
     rowsContainer.addEventListener('input', updateTotals);
     rowsContainer.addEventListener('change', updateTotals);
+    bindCatalogSelections(rowsContainer);
     bindRemoveButtons(rowsContainer);
 
     if (addButton && emptyTemplate) {
         addButton.addEventListener('click', () => {
+            if (addButton.disabled) return;
             const index = Number(totalForms.value);
             const html = emptyTemplate.innerHTML.replace(/__prefix__/g, String(index));
             rowsContainer.insertAdjacentHTML('beforeend', html);
             totalForms.value = String(index + 1);
+            bindCatalogSelections(rowsContainer.lastElementChild);
             bindRemoveButtons(rowsContainer.lastElementChild);
             updateTotals();
+            updateAddButton();
         });
     }
 
     updateTotals();
+    updateAddButton();
 })();
