@@ -227,6 +227,11 @@ class FacturacionTests(TestCase):
             dashboard,
             f'formaction="{reverse("facturacion:exportar_pdf")}"',
         )
+        self.assertContains(
+            dashboard,
+            f'formaction="{reverse("facturacion:exportar_excel")}" '
+            'formmethod="get" formtarget="_blank"',
+        )
 
         excel_response = self.client.get(
             reverse('facturacion:exportar_excel'),
@@ -1067,6 +1072,8 @@ class FacturacionTests(TestCase):
             descripcion='Servicio',
             precio_unitario=Decimal('1234567.89'),
             monto_total=Decimal('1234567.89'),
+            tasa_iva=Decimal('16.00'),
+            monto_iva=Decimal('197530.86'),
         )
         self.client.force_login(self.crear_usuario('print-admin', rol='admin'))
 
@@ -1086,6 +1093,8 @@ class FacturacionTests(TestCase):
             pdf_text,
         )
         self.assertIn(b'1.234.567,89', pdf_text)
+        self.assertIn(b'197.530,86', pdf_text)
+        self.assertNotIn(b'16%', pdf_text)
         self.assertNotIn(b'127.0.0.1', pdf_text)
         self.assertNotIn(b'http', pdf_text)
         self.assertNotIn(b'Generado:', pdf_text)

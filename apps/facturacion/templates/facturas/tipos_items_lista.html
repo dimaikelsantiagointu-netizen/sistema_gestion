@@ -8,7 +8,7 @@
     {% include 'facturas/_messages.html' %}
     <div class="mb-7 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div class="flex items-start gap-5">
-            <a href="{% url 'facturacion:lista' %}" data-history-back class="mt-1 flex h-14 w-14 flex-shrink-0 items-center justify-center rounded-2xl border border-gray-100 bg-white text-gray-400 shadow-sm transition hover:border-intu-red/30 hover:text-intu-red" aria-label="Regresar a facturación"><i class="fas fa-arrow-left text-lg"></i></a>
+            <a href="{% url 'facturacion:lista' %}" class="mt-1 flex h-14 w-14 flex-shrink-0 items-center justify-center rounded-2xl border border-gray-100 bg-white text-gray-400 shadow-sm transition hover:border-intu-red/30 hover:text-intu-red" aria-label="Regresar a facturación"><i class="fas fa-arrow-left text-lg"></i></a>
             <div><p class="mb-2 text-[11px] font-black uppercase tracking-[0.3em] text-slate-400">Configuración de facturación</p><h1 class="text-3xl font-black uppercase tracking-tighter text-intu-blue">Tipos de ítems</h1><p class="mt-2 text-sm text-slate-500">Configura categoría, nombre del servicio y tasa de IVA para las líneas de factura.</p></div>
         </div>
         <a href="{% url 'facturacion:crear_tipo_item' %}" class="rounded-xl bg-intu-red px-5 py-3 text-center text-[10px] font-black uppercase tracking-widest text-white hover:bg-red-800"><i class="fas fa-plus mr-2"></i>Registrar tipo</a>
