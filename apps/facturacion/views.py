@@ -766,21 +766,12 @@ def imprimir_factura(request, pk):
     first_item_row = len(rows)
     for item in items:
         quantity = format(item.cantidad.normalize(), 'f')
-        tasa = (
-            'Exento'
-            if item.tasa_iva == 0
-            else f'{format(item.tasa_iva.normalize(), "f")}%'
-        )
-        iva = (
-            f'{escape(tasa)}<br/>'
-            f'{escape(_total_formateado(item.monto_iva))}'
-        )
         rows.append([
             cell(quantity, centered_style),
             cell(item.descripcion, centered_style),
             cell(_total_formateado(item.precio_unitario), right_style),
             cell(_total_formateado(item.monto_total), right_style),
-            Paragraph(iva, right_style),
+            cell(_total_formateado(item.monto_iva), right_style),
         ])
     for _ in range(MAX_ITEMS_PER_FACTURA - len(items)):
         rows.append([
