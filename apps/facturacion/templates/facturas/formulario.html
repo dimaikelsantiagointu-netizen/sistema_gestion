@@ -9,7 +9,7 @@
     {% include 'facturas/_navigation.html' %}
     {% include 'facturas/_messages.html' %}
     <div class="mb-8 flex items-start gap-5">
-        <a href="{% if factura %}{% url 'facturacion:detalle' factura.pk %}{% else %}{% url 'facturacion:lista' %}{% endif %}" data-history-back class="mt-1 flex h-14 w-14 flex-shrink-0 items-center justify-center rounded-2xl border border-gray-100 bg-white text-gray-400 shadow-sm transition hover:border-intu-red/30 hover:text-intu-red" aria-label="Regresar a la página anterior"><i class="fas fa-arrow-left text-lg"></i></a>
+        <a href="{% if factura %}{% url 'facturacion:detalle' factura.pk %}{% else %}{% url 'facturacion:lista' %}{% endif %}" class="mt-1 flex h-14 w-14 flex-shrink-0 items-center justify-center rounded-2xl border border-gray-100 bg-white text-gray-400 shadow-sm transition hover:border-intu-red/30 hover:text-intu-red" aria-label="Regresar a la página anterior"><i class="fas fa-arrow-left text-lg"></i></a>
         <div><p class="mb-2 text-[11px] font-black uppercase tracking-[0.3em] text-slate-400">Administración financiera</p><h1 class="text-3xl font-black uppercase tracking-tighter text-intu-blue">{{ titulo }}</h1><p class="mt-2 text-sm text-slate-500">Los cálculos finales se realizan en el servidor con precisión decimal.</p></div>
     </div>
 
