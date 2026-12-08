@@ -1093,7 +1093,8 @@ class FacturacionTests(TestCase):
             pdf_text,
         )
         self.assertIn(b'1.234.567,89', pdf_text)
-        self.assertIn(b'197.530,86', pdf_text)
+        self.assertEqual(1, pdf_text.count(b'197.530,86'))
+        self.assertEqual(1, pdf_text.count(b'IVA'))
         self.assertNotIn(b'16%', pdf_text)
         self.assertNotIn(b'127.0.0.1', pdf_text)
         self.assertNotIn(b'http', pdf_text)

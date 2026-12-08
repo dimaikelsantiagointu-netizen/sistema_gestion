@@ -713,16 +713,14 @@ def imprimir_factura(request, pk):
 
     detail_widths = [
         available_width * 0.10,
-        available_width * 0.45,
-        available_width * 0.15,
-        available_width * 0.15,
-        available_width * 0.15,
+        available_width * 0.50,
+        available_width * 0.20,
+        available_width * 0.20,
     ]
     rows = [
         [
             cell('Factura Nro.:', label_style),
             cell(factura.numero_factura),
-            '',
             cell('Fecha:', label_style),
             cell(factura.fecha_emision.strftime('%d/%m/%Y')),
         ],
@@ -731,13 +729,11 @@ def imprimir_factura(request, pk):
             '',
             cell(factura.razon_social),
             '',
-            '',
         ],
         [
             cell('Identificación:', label_style),
             '',
             cell(factura.rif),
-            '',
             '',
         ],
         [
@@ -745,14 +741,12 @@ def imprimir_factura(request, pk):
             '',
             cell(factura.domicilio_fiscal),
             '',
-            '',
         ],
         [
             cell('Teléfono:', label_style),
             cell(factura.telefono),
             cell('Condiciones de pago:', label_style),
             cell(factura.condiciones_pago),
-            '',
         ],
     ]
     item_header_row = len(rows)
@@ -761,7 +755,6 @@ def imprimir_factura(request, pk):
         cell('Descripción', header_style),
         cell('Precio Unitario', header_style),
         cell('Base', header_style),
-        cell('IVA', header_style),
     ])
     first_item_row = len(rows)
     for item in items:
@@ -771,7 +764,6 @@ def imprimir_factura(request, pk):
             cell(item.descripcion, centered_style),
             cell(_total_formateado(item.precio_unitario), right_style),
             cell(_total_formateado(item.monto_total), right_style),
-            cell(_total_formateado(item.monto_iva), right_style),
         ])
     for _ in range(MAX_ITEMS_PER_FACTURA - len(items)):
         rows.append([
@@ -779,7 +771,6 @@ def imprimir_factura(request, pk):
             Spacer(1, 10),
             Spacer(1, 10),
             Spacer(1, 10),
-            cell('-', right_style),
         ])
     last_item_row = len(rows) - 1
     totals_start_row = len(rows)
@@ -798,21 +789,18 @@ def imprimir_factura(request, pk):
             signature_table,
             '',
             cell('Sub Total', label_style),
-            '',
             cell(_total_formateado(factura.subtotal), right_style),
         ],
         [
             '',
             '',
             cell('IVA total', label_style),
-            '',
             cell(_total_formateado(factura.iva), right_style),
         ],
         [
             '',
             '',
             cell('Total (Bs.)', label_style),
-            '',
             cell(_total_formateado(factura.total), right_style),
         ],
     ])
@@ -825,22 +813,17 @@ def imprimir_factura(request, pk):
         ('RIGHTPADDING', (0, 0), (-1, -1), 5),
         ('TOPPADDING', (0, 0), (-1, -1), 4),
         ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
-        ('SPAN', (1, 0), (2, 0)),
         ('SPAN', (0, 1), (1, 1)),
-        ('SPAN', (2, 1), (4, 1)),
+        ('SPAN', (2, 1), (3, 1)),
         ('SPAN', (0, 2), (1, 2)),
-        ('SPAN', (2, 2), (4, 2)),
+        ('SPAN', (2, 2), (3, 2)),
         ('SPAN', (0, 3), (1, 3)),
-        ('SPAN', (2, 3), (4, 3)),
-        ('SPAN', (3, 4), (4, 4)),
+        ('SPAN', (2, 3), (3, 3)),
         ('ALIGN', (0, item_header_row), (-1, item_header_row), 'CENTER'),
         ('ALIGN', (0, first_item_row), (1, last_item_row), 'CENTER'),
-        ('ALIGN', (2, first_item_row), (-1, last_item_row), 'RIGHT'),
+        ('ALIGN', (2, first_item_row), (3, last_item_row), 'RIGHT'),
         ('SPAN', (0, totals_start_row), (1, totals_start_row + 2)),
         ('LINEABOVE', (0, totals_start_row), (0, totals_start_row), 0.75, colors.black),
-        ('SPAN', (2, totals_start_row), (3, totals_start_row)),
-        ('SPAN', (2, totals_start_row + 1), (3, totals_start_row + 1)),
-        ('SPAN', (2, totals_start_row + 2), (3, totals_start_row + 2)),
         ('VALIGN', (0, totals_start_row), (1, totals_start_row + 2), 'BOTTOM'),
     ]
     table.setStyle(TableStyle(table_style))
