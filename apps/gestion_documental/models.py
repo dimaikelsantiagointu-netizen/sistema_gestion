@@ -6,7 +6,7 @@ from pathlib import Path
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.files.storage import FileSystemStorage
-from django.core.validators import MinValueValidator
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models, transaction
 from django.utils import timezone
 
@@ -72,8 +72,60 @@ class Titular(models.Model):
         super().save(*args, **kwargs)
 
     def __str__(self):
-        if self.documento_identidad:
-            return f'{self.nombre} ({self.documento_identidad})'
+        return self.nombre
+
+
+class OficinaRegistroPublico(models.Model):
+    nombre = models.CharField(
+        max_length=255,
+        verbose_name='Oficina de Registro Público',
+    )
+    parroquia = models.ForeignKey(
+        Parroquia,
+        on_delete=models.PROTECT,
+        related_name='oficinas_registro_publico',
+    )
+    activo = models.BooleanField(default=True, verbose_name='Activa')
+    fecha_creacion = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['parroquia__nombre', 'nombre']
+        verbose_name = 'Oficina de Registro Público'
+        verbose_name_plural = 'Oficinas de Registro Público'
+        constraints = [
+            models.UniqueConstraint(
+                fields=['parroquia', 'nombre'],
+                name='unique_public_registry_office_per_parish',
+            ),
+        ]
+
+    def save(self, *args, **kwargs):
+        self.nombre = self.nombre.strip()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return self.nombre
+
+
+class TipoDocumento(models.Model):
+    nombre = models.CharField(
+        max_length=120,
+        unique=True,
+        verbose_name='Tipo de documento',
+    )
+    activo = models.BooleanField(default=True, verbose_name='Activo')
+    fecha_creacion = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['nombre']
+        verbose_name = 'Tipo de documento'
+        verbose_name_plural = 'Tipos de documento'
+
+    def save(self, *args, **kwargs):
+        self.nombre = self.nombre.strip()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
         return self.nombre
 
 
@@ -137,8 +189,36 @@ class Expediente(models.Model):
         on_delete=models.PROTECT,
         related_name='expedientes',
     )
+    oficina_registro_publico = models.ForeignKey(
+        OficinaRegistroPublico,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name='expedientes',
+        verbose_name='Oficina de Registro Público',
+    )
+    tipo_documento = models.ForeignKey(
+        TipoDocumento,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name='expedientes',
+        verbose_name='Tipo de documento',
+    )
+    nombre_libro = models.CharField(
+        max_length=150,
+        blank=True,
+        default='',
+        verbose_name='Nombre del libro',
+    )
     numero_protocolo = models.CharField(max_length=80, verbose_name='Número de protocolo')
     numero_tomo = models.CharField(max_length=80, verbose_name='Número de tomo')
+    numero_folio = models.CharField(
+        max_length=80,
+        blank=True,
+        default='',
+        verbose_name='Número de folio',
+    )
     fecha_registro = models.DateField(
         default=timezone.localdate,
         verbose_name='Fecha de registro',
@@ -149,6 +229,34 @@ class Expediente(models.Model):
         validators=[MinValueValidator(Decimal('0.01'))],
         verbose_name='Superficie (m²)',
     )
+    utm_zona = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1), MaxValueValidator(60)],
+        verbose_name='Zona UTM',
+    )
+    utm_este = models.DecimalField(
+        max_digits=9,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=[
+            MinValueValidator(Decimal('0')),
+            MaxValueValidator(Decimal('1000000')),
+        ],
+        verbose_name='Coordenada UTM Este (X)',
+    )
+    utm_norte = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=[
+            MinValueValidator(Decimal('0')),
+            MaxValueValidator(Decimal('10000000')),
+        ],
+        verbose_name='Coordenada UTM Norte (Y)',
+    )
     direccion = models.TextField(verbose_name='Dirección')
     lindero_norte = models.TextField(verbose_name='Lindero norte')
     lindero_sur = models.TextField(verbose_name='Lindero sur')
@@ -157,6 +265,8 @@ class Expediente(models.Model):
     estatus = models.ForeignKey(
         EstatusDocumento,
         on_delete=models.PROTECT,
+        null=True,
+        blank=True,
         related_name='expedientes',
     )
     observaciones = models.TextField(blank=True, verbose_name='Observaciones')
@@ -177,15 +287,59 @@ class Expediente(models.Model):
     def clean(self):
         super().clean()
         errores = {}
+        if not self.pk and not self.tipo_documento_id:
+            errores['tipo_documento'] = 'Selecciona un tipo de documento.'
         if self.municipio_id and self.estado_id:
             if self.municipio.estado_id != self.estado_id:
                 errores['municipio'] = 'El municipio no pertenece al estado seleccionado.'
         if self.parroquia_id and self.municipio_id:
             if self.parroquia.municipio_id != self.municipio_id:
                 errores['parroquia'] = 'La parroquia no pertenece al municipio seleccionado.'
+        if (
+            self.oficina_registro_publico_id
+            and self.parroquia_id
+            and self.oficina_registro_publico.parroquia_id != self.parroquia_id
+        ):
+            errores['oficina_registro_publico'] = (
+                'La oficina no pertenece a la parroquia seleccionada.'
+            )
         if self.comuna_id and self.parroquia_id:
             if self.comuna.parroquia_id != self.parroquia_id:
                 errores['comuna'] = 'La comuna no pertenece a la parroquia seleccionada.'
+        utm_values = {
+            'utm_zona': self.utm_zona,
+            'utm_este': self.utm_este,
+            'utm_norte': self.utm_norte,
+        }
+        utm_required = not self.pk
+        if (
+            self.pk
+            and self.superficie_m2
+            and self.superficie_m2 > Decimal('1000')
+        ):
+            expedientes = type(self)._base_manager
+            if self._state.db:
+                expedientes = expedientes.using(self._state.db)
+            superficie_anterior = (
+                expedientes.filter(pk=self.pk)
+                .values_list('superficie_m2', flat=True)
+                .first()
+            )
+            utm_required = superficie_anterior != self.superficie_m2
+        if any(value is not None for value in utm_values.values()):
+            for field_name, value in utm_values.items():
+                if value is None:
+                    errores[field_name] = 'Completa todas las coordenadas UTM.'
+        elif (
+            utm_required
+            and self.superficie_m2
+            and self.superficie_m2 > Decimal('1000')
+        ):
+            for field_name in utm_values:
+                errores[field_name] = (
+                    'Las coordenadas UTM son obligatorias para superficies mayores '
+                    'a 1.000 m².'
+                )
         if errores:
             raise ValidationError(errores)
 

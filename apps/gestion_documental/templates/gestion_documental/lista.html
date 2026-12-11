@@ -12,7 +12,7 @@
             <a href="{% url 'home' %}" class="mt-1 flex h-16 w-16 flex-shrink-0 items-center justify-center rounded-2xl border border-gray-100 bg-white text-gray-400 shadow-sm transition-all duration-300 hover:border-intu-red/30 hover:text-intu-red hover:shadow-md active:scale-90 group" aria-label="Regresar al centro de control">
                 <i class="fas fa-arrow-left text-xl transition-transform group-hover:-translate-x-1"></i>
             </a>
-            <div><p class="mb-2 text-[11px] font-black uppercase tracking-[0.3em] text-gray-400">Títulos y documentos</p><h1 class="text-3xl font-black uppercase tracking-tighter text-intu-blue sm:text-4xl">Expedientes <span class="italic text-intu-red">Registrados</span></h1></div>
+            <div><p class="mb-2 text-[11px] font-black uppercase tracking-[0.3em] text-gray-400">Gestión de Documentos</p><h1 class="text-3xl font-black uppercase tracking-tighter text-intu-blue sm:text-4xl">Expedientes <span class="italic text-intu-red">Registrados</span></h1></div>
         </div>
         <a href="{% url 'gestion_documental:crear' %}" class="inline-flex items-center justify-center gap-2 rounded-2xl bg-intu-red px-6 py-4 text-xs font-black uppercase tracking-widest text-white"><i class="fas fa-plus"></i> Nuevo expediente</a>
     </div>
@@ -35,21 +35,22 @@
     <section class="overflow-hidden rounded-[2rem] border border-gray-100 bg-white shadow-sm">
         <div class="flex items-center justify-between border-b border-slate-100 px-6 py-5"><h2 class="text-xs font-black uppercase tracking-widest text-intu-blue">Resultados</h2><span class="text-[11px] font-bold text-slate-400">{{ pagina.paginator.count }} registros</span></div>
         <div class="overflow-x-auto">
-            <table class="w-full min-w-[900px] text-left">
-                <thead class="bg-slate-50 text-[10px] uppercase tracking-widest text-slate-400"><tr><th class="px-5 py-4">Código</th><th class="px-5 py-4">Titular</th><th class="px-5 py-4">Ubicación</th><th class="px-5 py-4">Protocolo / tomo</th><th class="px-5 py-4">Área</th><th class="px-5 py-4">Estatus</th><th class="px-5 py-4">Fecha</th><th class="px-5 py-4"></th></tr></thead>
+            <table class="w-full min-w-[1050px] text-left">
+                <thead class="bg-slate-50 text-[10px] uppercase tracking-widest text-slate-400"><tr><th class="px-5 py-4">Código</th><th class="px-5 py-4">Tipo de documento</th><th class="px-5 py-4">Titular</th><th class="px-5 py-4">Oficina de Registro Público</th><th class="px-5 py-4">Ubicación</th><th class="px-5 py-4">Tomo / folio / protocolo</th><th class="px-5 py-4">Área</th><th class="px-5 py-4">Fecha</th><th class="px-5 py-4"></th></tr></thead>
                 <tbody class="divide-y divide-slate-100">
                     {% for expediente in pagina %}
                     <tr class="text-xs hover:bg-slate-50/70">
                         <td class="whitespace-nowrap px-5 py-4 font-black text-intu-blue">{{ expediente.codigo }}</td>
+                        <td class="px-5 py-4">{{ expediente.tipo_documento.nombre|default:'—' }}</td>
                         <td class="px-5 py-4 font-bold text-slate-700">{{ expediente.titular.nombre }}</td>
+                        <td class="px-5 py-4">{{ expediente.oficina_registro_publico.nombre|default:'—' }}</td>
                         <td class="px-5 py-4">{{ expediente.municipio.nombre }}, {{ expediente.estado.nombre }}</td>
-                        <td class="px-5 py-4">{{ expediente.numero_protocolo }} / {{ expediente.numero_tomo }}</td>
+                        <td class="px-5 py-4">{{ expediente.numero_tomo }} / {{ expediente.numero_folio|default:'—' }} / {{ expediente.numero_protocolo }}</td>
                         <td class="whitespace-nowrap px-5 py-4">{{ expediente.superficie_m2 }} m²</td>
-                        <td class="px-5 py-4"><span class="rounded-lg bg-cyan-50 px-2 py-1 font-bold text-cyan-800">{{ expediente.estatus.nombre }}</span></td>
                         <td class="whitespace-nowrap px-5 py-4">{{ expediente.fecha_registro|date:'d/m/Y' }}</td>
                         <td class="whitespace-nowrap px-5 py-4 text-right"><a href="{% url 'gestion_documental:detalle' expediente.pk %}" class="font-black uppercase tracking-widest text-intu-red">Abrir</a></td>
                     </tr>
-                    {% empty %}<tr><td colspan="8" class="px-6 py-12 text-center text-xs font-bold text-slate-400">No se encontraron expedientes con esos criterios.</td></tr>{% endfor %}
+                    {% empty %}<tr><td colspan="9" class="px-6 py-12 text-center text-xs font-bold text-slate-400">No se encontraron expedientes con esos criterios.</td></tr>{% endfor %}
                 </tbody>
             </table>
         </div>

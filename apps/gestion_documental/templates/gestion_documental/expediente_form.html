@@ -12,13 +12,14 @@
         <a href="{% url 'home' %}" class="mt-1 flex h-16 w-16 flex-shrink-0 items-center justify-center rounded-2xl border border-gray-100 bg-white text-gray-400 shadow-sm transition-all duration-300 hover:border-intu-red/30 hover:text-intu-red hover:shadow-md active:scale-90 group" aria-label="Regresar al centro de control">
             <i class="fas fa-arrow-left text-xl transition-transform group-hover:-translate-x-1"></i>
         </a>
-        <div><p class="mb-2 text-[11px] font-black uppercase tracking-[0.3em] text-gray-400">Registro de títulos y documentos</p><h1 class="text-3xl font-black uppercase tracking-tighter text-intu-blue sm:text-4xl">{{ titulo }}</h1><p class="mt-2 text-sm text-slate-500">Los campos con * son obligatorios. Se permiten varios PDF de hasta 5 MB cada uno.</p></div>
+        <div><p class="mb-2 text-[11px] font-black uppercase tracking-[0.3em] text-gray-400">Registros de Documentos</p><h1 class="text-3xl font-black uppercase tracking-tighter text-intu-blue sm:text-4xl">{{ titulo }}</h1><p class="mt-2 text-sm text-slate-500">Los campos con * son obligatorios. Se permiten varios PDF de hasta 5 MB cada uno.</p></div>
     </div>
 
     <form method="post" enctype="multipart/form-data" class="space-y-6" id="expediente-form"
           data-municipios-url="{% url 'gestion_documental:api_municipios' 0 %}"
           data-parroquias-url="{% url 'gestion_documental:api_parroquias' 0 %}"
-          data-comunas-url="{% url 'gestion_documental:api_comunas' 0 %}">
+          data-comunas-url="{% url 'gestion_documental:api_comunas' 0 %}"
+          data-oficinas-url="{% url 'gestion_documental:api_oficinas_registro_publico' 0 %}">
         {% csrf_token %}
         {% if form.non_field_errors %}<div class="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm font-bold text-red-700">{{ form.non_field_errors }}</div>{% endif %}
 
@@ -28,17 +29,20 @@
                 {% include 'gestion_documental/_field.html' with field=form.estado %}
                 {% include 'gestion_documental/_field.html' with field=form.municipio %}
                 {% include 'gestion_documental/_field.html' with field=form.parroquia %}
+                {% include 'gestion_documental/_field.html' with field=form.oficina_registro_publico %}
                 {% include 'gestion_documental/_field.html' with field=form.comuna %}
             </div>
         </section>
 
         <section class="rounded-[2rem] border border-gray-100 bg-white p-6 shadow-sm sm:p-8">
-            <div class="mb-6 flex items-center gap-3"><span class="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-50 text-intu-blue"><i class="fas fa-file-signature"></i></span><div><h2 class="text-xs font-black uppercase tracking-widest text-intu-blue">Datos del título</h2><p class="text-[11px] text-slate-400">Identificación, titular y condición actual del documento.</p></div></div>
+            <div class="mb-6 flex items-center gap-3"><span class="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-50 text-intu-blue"><i class="fas fa-file-signature"></i></span><div><h2 class="text-xs font-black uppercase tracking-widest text-intu-blue">Datos del documento</h2><p class="text-[11px] text-slate-400">Tipo de documento, titular y datos de identificación registral.</p></div></div>
             <div class="grid grid-cols-1 gap-5 md:grid-cols-2">
+                {% include 'gestion_documental/_field.html' with field=form.tipo_documento %}
                 {% include 'gestion_documental/_field.html' with field=form.titular %}
-                {% include 'gestion_documental/_field.html' with field=form.estatus %}
-                {% include 'gestion_documental/_field.html' with field=form.numero_protocolo %}
+                {% include 'gestion_documental/_field.html' with field=form.nombre_libro %}
                 {% include 'gestion_documental/_field.html' with field=form.numero_tomo %}
+                {% include 'gestion_documental/_field.html' with field=form.numero_folio %}
+                {% include 'gestion_documental/_field.html' with field=form.numero_protocolo %}
                 {% include 'gestion_documental/_field.html' with field=form.fecha_registro %}
             </div>
         </section>
@@ -48,6 +52,12 @@
             <div class="grid grid-cols-1 gap-5 md:grid-cols-2">
                 {% include 'gestion_documental/_field.html' with field=form.superficie_m2 %}
                 <div><label for="superficie-hectareas" class="mb-2 block text-[10px] font-black uppercase tracking-widest text-slate-600">Superficie en hectáreas</label><input id="superficie-hectareas" class="block w-full rounded-2xl border border-slate-200 bg-slate-100 px-4 py-3 text-sm font-bold text-slate-600" readonly value="{% if expediente %}{{ expediente.superficie_hectareas }}{% endif %}"><p class="mt-1 text-[10px] text-slate-400">1 hectárea = 10.000 m².</p></div>
+                <div id="coordenadas-utm" class="md:col-span-2 grid grid-cols-1 gap-5 md:grid-cols-3">
+                    {% include 'gestion_documental/_field.html' with field=form.utm_zona %}
+                    {% include 'gestion_documental/_field.html' with field=form.utm_este %}
+                    {% include 'gestion_documental/_field.html' with field=form.utm_norte %}
+                </div>
+                <p class="md:col-span-2 text-[11px] text-slate-500">Las coordenadas UTM son obligatorias para superficies mayores a 1.000 m².</p>
                 {% include 'gestion_documental/_field.html' with field=form.direccion wrapper_class='md:col-span-2' %}
                 {% include 'gestion_documental/_field.html' with field=form.lindero_norte %}
                 {% include 'gestion_documental/_field.html' with field=form.lindero_sur %}
@@ -59,12 +69,14 @@
 
         <section class="rounded-[2rem] border border-gray-100 bg-white p-6 shadow-sm sm:p-8">
             <div class="mb-5 flex items-center gap-3"><span class="flex h-11 w-11 items-center justify-center rounded-xl bg-rose-50 text-intu-red"><i class="fas fa-file-pdf"></i></span><div><h2 class="text-xs font-black uppercase tracking-widest text-intu-blue">Documentos PDF</h2><p class="text-[11px] text-slate-400">Los archivos se almacenan de forma privada y se descargan con acceso autorizado.</p></div></div>
-            <label for="{{ form.archivos.id_for_label }}" class="flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-200 bg-slate-50 p-8 text-center transition hover:border-intu-blue/40 hover:bg-blue-50/30">
-                <i class="fas fa-cloud-arrow-up mb-3 text-3xl text-slate-300"></i>
-                <span class="text-xs font-black uppercase tracking-widest text-slate-600">Seleccionar uno o varios PDF</span>
-                <span class="mt-2 text-[10px] font-bold text-slate-400">Máximo 5 MB por archivo</span>
+            <div class="group relative cursor-pointer rounded-2xl border-2 border-dashed border-slate-200 bg-slate-50 p-8 text-center transition hover:border-intu-blue/40 hover:bg-blue-50/30 focus-within:ring-4 focus-within:ring-intu-blue/20">
                 {{ form.archivos }}
-            </label>
+                <div class="pointer-events-none flex flex-col items-center justify-center">
+                    <i class="fas fa-cloud-arrow-up mb-3 text-3xl text-slate-300"></i>
+                    <span class="text-xs font-black uppercase tracking-widest text-slate-600">Seleccionar uno o varios PDF</span>
+                    <span class="mt-2 text-[10px] font-bold text-slate-400">Máximo 5 MB por archivo</span>
+                </div>
+            </div>
             <p id="file-names" class="mt-3 text-xs font-bold text-intu-blue"></p>
             {% for error in form.archivos.errors %}<p class="mt-2 text-[11px] font-bold text-red-600">{{ error }}</p>{% endfor %}
             {% if expediente.archivos.exists %}

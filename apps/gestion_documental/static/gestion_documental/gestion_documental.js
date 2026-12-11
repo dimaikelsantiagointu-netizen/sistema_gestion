@@ -1,21 +1,29 @@
 (function () {
-    const form = document.getElementById('expediente-form');
+    const form = document.getElementById('expediente-form')
+        || document.getElementById('oficina-registro-form');
     if (!form) return;
 
     const estado = form.querySelector('[name="estado"]');
     const municipio = form.querySelector('[name="municipio"]');
     const parroquia = form.querySelector('[name="parroquia"]');
     const comuna = form.querySelector('[name="comuna"]');
+    const oficina = form.querySelector('[name="oficina_registro_publico"]');
     const surface = form.querySelector('[name="superficie_m2"]');
     const hectares = document.getElementById('superficie-hectareas');
+    const utmFields = document.getElementById('coordenadas-utm');
+    const utmInputs = ['utm_zona', 'utm_este', 'utm_norte']
+        .map((name) => form.querySelector(`[name="${name}"]`))
+        .filter(Boolean);
     const filesInput = form.querySelector('[name="archivos"]');
     const fileNames = document.getElementById('file-names');
 
     function clearOptions(select, label) {
+        if (!select) return;
         select.replaceChildren(new Option(label, ''));
     }
 
     async function loadOptions(select, url, label) {
+        if (!select) return;
         clearOptions(select, label);
         select.disabled = true;
         try {
@@ -38,6 +46,7 @@
         clearOptions(municipio, 'Selecciona un municipio');
         clearOptions(parroquia, 'Selecciona una parroquia');
         clearOptions(comuna, 'Sin comuna');
+        clearOptions(oficina, 'Selecciona una parroquia primero');
         if (estado.value) {
             loadOptions(
                 municipio,
@@ -50,6 +59,7 @@
     municipio.addEventListener('change', () => {
         clearOptions(parroquia, 'Selecciona una parroquia');
         clearOptions(comuna, 'Sin comuna');
+        clearOptions(oficina, 'Selecciona una parroquia primero');
         if (municipio.value) {
             loadOptions(
                 parroquia,
@@ -61,12 +71,20 @@
 
     parroquia.addEventListener('change', () => {
         clearOptions(comuna, 'Sin comuna');
+        clearOptions(oficina, 'Selecciona una oficina');
         if (parroquia.value) {
             loadOptions(
                 comuna,
                 form.dataset.comunasUrl.replace('/0/', `/${parroquia.value}/`),
                 'Sin comuna'
             );
+            if (oficina && form.dataset.oficinasUrl) {
+                loadOptions(
+                    oficina,
+                    form.dataset.oficinasUrl.replace('/0/', `/${parroquia.value}/`),
+                    'Selecciona una oficina'
+                );
+            }
         }
     });
 
@@ -79,6 +97,19 @@
         };
         surface.addEventListener('input', updateHectares);
         updateHectares();
+    }
+
+    if (surface && utmFields) {
+        const updateUtmVisibility = () => {
+            const area = Number(surface.value);
+            const hasCoordinates = utmInputs.some((input) => input.value !== '');
+            utmFields.hidden = !(area > 1000 || hasCoordinates);
+        };
+        surface.addEventListener('input', updateUtmVisibility);
+        utmInputs.forEach((input) => {
+            input.addEventListener('input', updateUtmVisibility);
+        });
+        updateUtmVisibility();
     }
 
     if (filesInput && fileNames) {
