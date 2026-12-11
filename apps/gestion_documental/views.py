@@ -1,13 +1,11 @@
 import logging
 import os
 import uuid
-from functools import wraps
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, permission_required
-from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
-from django.db import DatabaseError, IntegrityError, transaction
+from django.db import DatabaseError, transaction
 from django.db.models import Count, F
 from django.http import FileResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -17,18 +15,34 @@ from django.views.decorators.http import require_POST
 from apps.territorio.models import Comuna, Estado, Municipio, Parroquia
 
 from .forms import (
-    EstatusDocumentoForm,
     ExpedienteDashboardFilterForm,
     ExpedienteForm,
+    OficinaRegistroPublicoForm,
     TitularForm,
+    TipoDocumentoForm,
 )
-from .models import ArchivoExpediente, EstatusDocumento, Expediente, Titular
+from .models import (
+    ArchivoExpediente,
+    Expediente,
+    OficinaRegistroPublico,
+    Titular,
+    TipoDocumento,
+)
 
 
 logger = logging.getLogger(__name__)
 
 PAGE_SIZE_OPTIONS = (10, 25, 50, 100)
 DEFAULT_PAGE_SIZE = 10
+
+
+def _add_document_message(request, level, message):
+    messages.add_message(
+        request,
+        level,
+        message,
+        extra_tags='gestion_documental',
+    )
 
 
 def requires_permissions(*permissions):
@@ -40,20 +54,6 @@ def requires_permissions(*permissions):
         return login_required(protected_view)
 
     return decorator
-
-
-def administrator_required(view_func):
-    @login_required
-    @wraps(view_func)
-    def wrapped_view(request, *args, **kwargs):
-        if (
-            request.user.is_superuser
-            or request.user.rol in ('admin', 'superadmin')
-        ):
-            return view_func(request, *args, **kwargs)
-        raise PermissionDenied
-
-    return wrapped_view
 
 
 document_access_required = requires_permissions('users.ver_gestor_documental')
@@ -70,10 +70,10 @@ def _apply_filters(queryset, form):
     filters = form.cleaned_data
     if filters.get('estado'):
         queryset = queryset.filter(estado=filters['estado'])
-    if filters.get('estatus'):
-        queryset = queryset.filter(estatus=filters['estatus'])
     if filters.get('titular'):
         queryset = queryset.filter(titular=filters['titular'])
+    if filters.get('tipo_documento'):
+        queryset = queryset.filter(tipo_documento=filters['tipo_documento'])
     if filters.get('fecha_desde'):
         queryset = queryset.filter(fecha_registro__gte=filters['fecha_desde'])
     if filters.get('fecha_hasta'):
@@ -133,12 +133,12 @@ def dashboard(request):
         'parroquia',
         'comuna',
         'titular',
-        'estatus',
+        'tipo_documento',
+        'oficina_registro_publico__parroquia',
     )
     registros_filtrados = _apply_filters(registros, filtros)
     total = registros_filtrados.count()
     por_estado = _chart_data(registros_filtrados, 'estado__nombre')
-    por_estatus = _chart_data(registros_filtrados, 'estatus__nombre')
     por_titular = _chart_data(
         registros_filtrados,
         'titular__nombre',
@@ -148,16 +148,22 @@ def dashboard(request):
     por_fecha = _chart_data(
         registros_filtrados,
         'fecha_registro',
-        limit=10,
+        limit=5,
         newest_first=True,
     )
-    recientes = registros_filtrados[:10]
+    tipos_presentes = (
+        registros_filtrados.filter(tipo_documento__isnull=False)
+        .values('tipo_documento_id')
+        .distinct()
+        .count()
+    )
+    recientes = registros_filtrados[:5]
 
     return render(request, 'gestion_documental/dashboard.html', {
         'filtros': filtros,
         'total_expedientes': total,
         'por_estado': por_estado,
-        'por_estatus': por_estatus,
+        'tipos_documento_presentes': tipos_presentes,
         'por_titular': por_titular,
         'por_fecha': por_fecha,
         'expedientes_recientes': recientes,
@@ -172,14 +178,16 @@ def lista_expedientes(request):
         per_page = int(page_size_value)
     except (TypeError, ValueError):
         per_page = DEFAULT_PAGE_SIZE
-        messages.warning(
+        _add_document_message(
             request,
+            messages.WARNING,
             f'Tamaño de página inválido. Se utilizarán {DEFAULT_PAGE_SIZE} registros.',
         )
     if per_page not in PAGE_SIZE_OPTIONS:
         per_page = DEFAULT_PAGE_SIZE
-        messages.warning(
+        _add_document_message(
             request,
+            messages.WARNING,
             f'El tamaño debe ser uno de {", ".join(map(str, PAGE_SIZE_OPTIONS))}. '
             f'Se utilizarán {DEFAULT_PAGE_SIZE} registros.',
         )
@@ -189,7 +197,8 @@ def lista_expedientes(request):
         'municipio',
         'parroquia',
         'titular',
-        'estatus',
+        'tipo_documento',
+        'oficina_registro_publico__parroquia',
     )
     registros = _apply_filters(registros, filtros)
     paginator = Paginator(registros, per_page)
@@ -225,13 +234,15 @@ def crear_expediente(request):
                 _guardar_archivos(expediente, archivos)
         except DatabaseError:
             logger.exception('No se pudo guardar el expediente documental.')
-            messages.error(
+            _add_document_message(
                 request,
+                messages.ERROR,
                 'No fue posible guardar el expediente. Verifica los datos e inténtalo nuevamente.',
             )
         else:
-            messages.success(
+            _add_document_message(
                 request,
+                messages.SUCCESS,
                 f'Expediente {expediente.codigo} registrado correctamente.',
             )
             return redirect('gestion_documental:detalle', pk=expediente.pk)
@@ -247,7 +258,8 @@ def detalle_expediente(request, pk):
             'parroquia',
             'comuna',
             'titular',
-            'estatus',
+            'tipo_documento',
+            'oficina_registro_publico__parroquia',
         ).prefetch_related('archivos'),
         pk=pk,
     )
@@ -275,9 +287,17 @@ def editar_expediente(request, pk):
                 'No se pudo actualizar el expediente documental %s.',
                 expediente.pk,
             )
-            messages.error(request, 'No fue posible actualizar el expediente.')
+            _add_document_message(
+                request,
+                messages.ERROR,
+                'No fue posible actualizar el expediente.',
+            )
         else:
-            messages.success(request, 'Expediente actualizado correctamente.')
+            _add_document_message(
+                request,
+                messages.SUCCESS,
+                'Expediente actualizado correctamente.',
+            )
             return redirect('gestion_documental:detalle', pk=expediente.pk)
     return _render_expediente_form(
         request,
@@ -298,7 +318,11 @@ def descargar_archivo(request, pk, archivo_id):
         file_handle = archivo.archivo.open('rb')
     except OSError:
         logger.exception('No se pudo abrir un archivo del expediente %s.', pk)
-        messages.error(request, 'El archivo no está disponible en este momento.')
+        _add_document_message(
+            request,
+            messages.ERROR,
+            'El archivo no está disponible en este momento.',
+        )
         return redirect('gestion_documental:detalle', pk=pk)
 
     response = FileResponse(
@@ -324,9 +348,17 @@ def eliminar_archivo(request, pk, archivo_id):
         archivo.delete()
     except OSError:
         logger.exception('No se pudo eliminar un archivo del expediente %s.', pk)
-        messages.error(request, 'No fue posible eliminar el archivo.')
+        _add_document_message(
+            request,
+            messages.ERROR,
+            'No fue posible eliminar el archivo.',
+        )
     else:
-        messages.success(request, 'Archivo eliminado del expediente.')
+        _add_document_message(
+            request,
+            messages.SUCCESS,
+            'Archivo eliminado del expediente.',
+        )
     return redirect('gestion_documental:detalle', pk=pk)
 
 
@@ -343,7 +375,11 @@ def crear_titular(request):
     form = TitularForm(request.POST or None)
     if request.method == 'POST' and form.is_valid():
         titular = form.save()
-        messages.success(request, f'Titular "{titular.nombre}" creado.')
+        _add_document_message(
+            request,
+            messages.SUCCESS,
+            f'Titular "{titular.nombre}" creado.',
+        )
         return redirect('gestion_documental:titulares')
     return render(request, 'gestion_documental/catalogo_form.html', {
         'form': form,
@@ -358,7 +394,11 @@ def editar_titular(request, pk):
     form = TitularForm(request.POST or None, instance=titular)
     if request.method == 'POST' and form.is_valid():
         titular = form.save()
-        messages.success(request, f'Titular "{titular.nombre}" actualizado.')
+        _add_document_message(
+            request,
+            messages.SUCCESS,
+            f'Titular "{titular.nombre}" actualizado.',
+        )
         return redirect('gestion_documental:titulares')
     return render(request, 'gestion_documental/catalogo_form.html', {
         'form': form,
@@ -368,69 +408,98 @@ def editar_titular(request, pk):
 
 
 @catalog_access_required
-def lista_estatus(request):
-    estatuses = EstatusDocumento.objects.annotate(
-        expedientes_count=Count('expedientes'),
+def lista_oficinas_registro_publico(request):
+    oficinas = OficinaRegistroPublico.objects.select_related(
+        'parroquia__municipio__estado',
     )
-    return render(request, 'gestion_documental/estatus_lista.html', {
-        'estatuses': estatuses,
+    return render(request, 'gestion_documental/oficinas_lista.html', {
+        'oficinas': oficinas,
     })
 
 
 @catalog_access_required
-@administrator_required
-def crear_estatus(request):
-    form = EstatusDocumentoForm(request.POST or None)
+def crear_oficina_registro_publico(request):
+    form = OficinaRegistroPublicoForm(request.POST or None)
     if request.method == 'POST' and form.is_valid():
-        estatus = form.save()
-        messages.success(request, f'Estatus "{estatus.nombre}" creado.')
-        return redirect('gestion_documental:estatus')
+        oficina = form.save()
+        _add_document_message(
+            request,
+            messages.SUCCESS,
+            f'Oficina "{oficina.nombre}" creada.',
+        )
+        return redirect('gestion_documental:oficinas_registro_publico')
+    return render(request, 'gestion_documental/oficina_form.html', {
+        'form': form,
+        'titulo': 'Nueva oficina de registro público',
+        'volver_url': reverse('gestion_documental:oficinas_registro_publico'),
+    })
+
+
+@catalog_access_required
+def editar_oficina_registro_publico(request, pk):
+    oficina = get_object_or_404(OficinaRegistroPublico, pk=pk)
+    form = OficinaRegistroPublicoForm(
+        request.POST or None,
+        instance=oficina,
+    )
+    if request.method == 'POST' and form.is_valid():
+        oficina = form.save()
+        _add_document_message(
+            request,
+            messages.SUCCESS,
+            f'Oficina "{oficina.nombre}" actualizada.',
+        )
+        return redirect('gestion_documental:oficinas_registro_publico')
+    return render(request, 'gestion_documental/oficina_form.html', {
+        'form': form,
+        'titulo': 'Editar oficina de registro público',
+        'volver_url': reverse('gestion_documental:oficinas_registro_publico'),
+    })
+
+
+@catalog_access_required
+def lista_tipos_documento(request):
+    tipos_documento = TipoDocumento.objects.all()
+    return render(request, 'gestion_documental/tipos_documento_lista.html', {
+        'tipos_documento': tipos_documento,
+    })
+
+
+@catalog_access_required
+def crear_tipo_documento(request):
+    form = TipoDocumentoForm(request.POST or None)
+    if request.method == 'POST' and form.is_valid():
+        tipo_documento = form.save()
+        _add_document_message(
+            request,
+            messages.SUCCESS,
+            f'Tipo de documento "{tipo_documento.nombre}" creado.',
+        )
+        return redirect('gestion_documental:tipos_documento')
     return render(request, 'gestion_documental/catalogo_form.html', {
         'form': form,
-        'titulo': 'Nuevo estatus',
-        'volver_url': reverse('gestion_documental:estatus'),
+        'titulo': 'Nuevo tipo de documento',
+        'volver_url': reverse('gestion_documental:tipos_documento'),
     })
 
 
 @catalog_access_required
-@administrator_required
-def editar_estatus(request, pk):
-    estatus = get_object_or_404(EstatusDocumento, pk=pk)
-    form = EstatusDocumentoForm(request.POST or None, instance=estatus)
+def editar_tipo_documento(request, pk):
+    tipo_documento = get_object_or_404(TipoDocumento, pk=pk)
+    form = TipoDocumentoForm(request.POST or None, instance=tipo_documento)
     if request.method == 'POST' and form.is_valid():
-        estatus = form.save()
-        messages.success(request, f'Estatus "{estatus.nombre}" actualizado.')
-        return redirect('gestion_documental:estatus')
+        tipo_documento = form.save()
+        _add_document_message(
+            request,
+            messages.SUCCESS,
+            f'Tipo de documento "{tipo_documento.nombre}" actualizado.',
+        )
+        return redirect('gestion_documental:tipos_documento')
     return render(request, 'gestion_documental/catalogo_form.html', {
         'form': form,
-        'titulo': 'Editar estatus',
-        'volver_url': reverse('gestion_documental:estatus'),
+        'titulo': 'Editar tipo de documento',
+        'volver_url': reverse('gestion_documental:tipos_documento'),
     })
-
-
-@catalog_access_required
-@administrator_required
-@require_POST
-def eliminar_estatus(request, pk):
-    estatus = get_object_or_404(EstatusDocumento, pk=pk)
-    if estatus.expedientes.exists():
-        messages.error(
-            request,
-            'No se puede eliminar este estatus porque tiene expedientes asociados.',
-        )
-        return redirect('gestion_documental:estatus')
-
-    try:
-        with transaction.atomic():
-            estatus.delete()
-    except IntegrityError:
-        messages.error(
-            request,
-            'No se puede eliminar este estatus porque tiene expedientes asociados.',
-        )
-    else:
-        messages.success(request, f'Estatus "{estatus.nombre}" eliminado.')
-    return redirect('gestion_documental:estatus')
 
 
 @document_access_required
@@ -448,4 +517,13 @@ def api_parroquias(request, municipio_id):
 @document_access_required
 def api_comunas(request, parroquia_id):
     rows = Comuna.objects.filter(parroquia_id=parroquia_id).order_by('nombre')
+    return JsonResponse(list(rows.values('id', 'nombre')), safe=False)
+
+
+@document_access_required
+def api_oficinas_registro_publico(request, parroquia_id):
+    rows = OficinaRegistroPublico.objects.filter(
+        parroquia_id=parroquia_id,
+        activo=True,
+    ).order_by('nombre')
     return JsonResponse(list(rows.values('id', 'nombre')), safe=False)

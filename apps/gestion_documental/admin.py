@@ -1,6 +1,12 @@
 from django.contrib import admin
 
-from .models import ArchivoExpediente, EstatusDocumento, Expediente, Titular
+from .models import (
+    ArchivoExpediente,
+    Expediente,
+    OficinaRegistroPublico,
+    Titular,
+    TipoDocumento,
+)
 
 
 class ArchivoExpedienteInline(admin.TabularInline):
@@ -13,33 +19,46 @@ class ArchivoExpedienteInline(admin.TabularInline):
 class ExpedienteAdmin(admin.ModelAdmin):
     list_display = (
         'codigo',
+        'tipo_documento',
         'titular',
+        'oficina_registro_publico',
         'estado',
-        'estatus',
         'fecha_registro',
         'superficie_m2',
     )
-    list_filter = ('estado', 'estatus', 'fecha_registro')
+    list_filter = ('estado', 'tipo_documento', 'fecha_registro')
     search_fields = (
         'codigo',
         'titular__nombre',
-        'titular__documento_identidad',
+        'oficina_registro_publico__nombre',
+        'tipo_documento__nombre',
+        'nombre_libro',
         'numero_protocolo',
         'numero_tomo',
+        'numero_folio',
     )
     readonly_fields = ('codigo', 'fecha_creacion', 'fecha_actualizacion')
+    exclude = ('estatus',)
     inlines = [ArchivoExpedienteInline]
 
 
 @admin.register(Titular)
 class TitularAdmin(admin.ModelAdmin):
-    list_display = ('nombre', 'documento_identidad', 'activo')
+    fields = ('nombre', 'activo')
+    list_display = ('nombre', 'activo')
     list_filter = ('activo',)
-    search_fields = ('nombre', 'documento_identidad')
+    search_fields = ('nombre',)
 
 
-@admin.register(EstatusDocumento)
-class EstatusDocumentoAdmin(admin.ModelAdmin):
-    list_display = ('nombre', 'orden', 'activo')
+@admin.register(OficinaRegistroPublico)
+class OficinaRegistroPublicoAdmin(admin.ModelAdmin):
+    list_display = ('nombre', 'parroquia', 'activo')
+    list_filter = ('activo', 'parroquia__municipio__estado')
+    search_fields = ('nombre', 'parroquia__nombre')
+
+
+@admin.register(TipoDocumento)
+class TipoDocumentoAdmin(admin.ModelAdmin):
+    list_display = ('nombre', 'activo')
     list_filter = ('activo',)
-    ordering = ('orden', 'nombre')
+    search_fields = ('nombre',)

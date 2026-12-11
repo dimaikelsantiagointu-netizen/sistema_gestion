@@ -1,0 +1,38 @@
+{% extends 'base.html' %}
+
+{% block title %}Tipos de documento | Gestión de Documentos{% endblock %}
+
+{% block content %}
+<div class="mx-auto max-w-5xl px-4 pb-12 sm:px-6">
+    {% include 'gestion_documental/_navigation.html' %}
+    {% include 'gestion_documental/_messages.html' %}
+    <div class="mb-7 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+        <div>
+            <p class="mb-2 text-[11px] font-black uppercase tracking-[0.3em] text-gray-400">Catálogo de documentos</p>
+            <h1 class="text-3xl font-black uppercase tracking-tighter text-intu-blue">Tipos de documento</h1>
+            <p class="mt-2 text-sm text-slate-500">Administra las categorías disponibles para nuevos expedientes.</p>
+        </div>
+        <a href="{% url 'gestion_documental:crear_tipo_documento' %}" class="inline-flex items-center gap-2 rounded-xl bg-intu-red px-5 py-3 text-[10px] font-black uppercase tracking-widest text-white">
+            <i class="fas fa-plus"></i> Registrar tipo
+        </a>
+    </div>
+    <section class="overflow-hidden rounded-[2rem] border border-gray-100 bg-white shadow-sm">
+        <table class="w-full text-left">
+            <thead class="bg-slate-50 text-[10px] uppercase tracking-widest text-slate-400">
+                <tr><th class="px-6 py-4">Tipo de documento</th><th class="px-6 py-4">Disponibilidad</th><th class="px-6 py-4"></th></tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+                {% for tipo in tipos_documento %}
+                <tr class="text-xs">
+                    <td class="px-6 py-4 font-bold text-slate-700">{{ tipo.nombre }}</td>
+                    <td class="px-6 py-4"><span class="{% if tipo.activo %}bg-emerald-50 text-emerald-700{% else %}bg-slate-100 text-slate-500{% endif %} rounded-lg px-2 py-1 font-bold">{% if tipo.activo %}Activo{% else %}Inactivo{% endif %}</span></td>
+                    <td class="px-6 py-4 text-right"><a href="{% url 'gestion_documental:editar_tipo_documento' tipo.pk %}" class="font-black uppercase tracking-widest text-intu-red">Editar</a></td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="3" class="px-6 py-12 text-center text-xs font-bold text-slate-400">No hay tipos de documento registrados.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </section>
+</div>
+{% endblock %}

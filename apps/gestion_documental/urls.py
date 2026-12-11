@@ -23,10 +23,36 @@ urlpatterns = [
     path('titulares/', views.lista_titulares, name='titulares'),
     path('titulares/nuevo/', views.crear_titular, name='crear_titular'),
     path('titulares/<int:pk>/editar/', views.editar_titular, name='editar_titular'),
-    path('estatus/', views.lista_estatus, name='estatus'),
-    path('estatus/nuevo/', views.crear_estatus, name='crear_estatus'),
-    path('estatus/<int:pk>/editar/', views.editar_estatus, name='editar_estatus'),
-    path('estatus/<int:pk>/eliminar/', views.eliminar_estatus, name='eliminar_estatus'),
+    path(
+        'oficinas-registro-publico/',
+        views.lista_oficinas_registro_publico,
+        name='oficinas_registro_publico',
+    ),
+    path(
+        'oficinas-registro-publico/nueva/',
+        views.crear_oficina_registro_publico,
+        name='crear_oficina_registro_publico',
+    ),
+    path(
+        'oficinas-registro-publico/<int:pk>/editar/',
+        views.editar_oficina_registro_publico,
+        name='editar_oficina_registro_publico',
+    ),
+    path(
+        'tipos-documento/',
+        views.lista_tipos_documento,
+        name='tipos_documento',
+    ),
+    path(
+        'tipos-documento/nuevo/',
+        views.crear_tipo_documento,
+        name='crear_tipo_documento',
+    ),
+    path(
+        'tipos-documento/<int:pk>/editar/',
+        views.editar_tipo_documento,
+        name='editar_tipo_documento',
+    ),
     path(
         'api/municipios/<int:estado_id>/',
         views.api_municipios,
@@ -41,5 +67,10 @@ urlpatterns = [
         'api/comunas/<int:parroquia_id>/',
         views.api_comunas,
         name='api_comunas',
+    ),
+    path(
+        'api/oficinas-registro-publico/<int:parroquia_id>/',
+        views.api_oficinas_registro_publico,
+        name='api_oficinas_registro_publico',
     ),
 ]
