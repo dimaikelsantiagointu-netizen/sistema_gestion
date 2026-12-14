@@ -1,8 +1,11 @@
 import re
 from decimal import Decimal, ROUND_HALF_UP
+from pathlib import Path
+import uuid
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.core.files.storage import FileSystemStorage
 from django.core.validators import (
     MaxLengthValidator,
     MinValueValidator,
@@ -10,6 +13,7 @@ from django.core.validators import (
 )
 from django.db import models
 from django.utils import timezone
+from PIL import Image, UnidentifiedImageError
 
 
 RIF_VALIDATOR = RegexValidator(
@@ -31,6 +35,13 @@ TIPO_ITEM_CATEGORIA_CHOICES = [
     ('venta', 'Venta'),
     ('arrendamiento', 'Arrendamiento'),
 ]
+MAX_RIF_DOCUMENT_SIZE = 5 * 1024 * 1024
+RIF_IMAGE_FORMATS = {
+    '.jpg': 'JPEG',
+    '.jpeg': 'JPEG',
+    '.png': 'PNG',
+    '.webp': 'WEBP',
+}
 
 
 def redondear_monto(valor):
@@ -41,6 +52,48 @@ def calcular_iva_linea(monto, tasa_iva):
     return redondear_monto(
         Decimal(monto) * Decimal(tasa_iva) / Decimal('100'),
     )
+
+
+def private_rif_storage():
+    return FileSystemStorage(
+        location=Path(settings.PRIVATE_MEDIA_ROOT) / 'facturacion',
+    )
+
+
+def rif_document_upload_path(instance, filename):
+    extension = Path(filename).suffix.lower()
+    return f'rif/{uuid.uuid4().hex}{extension}'
+
+
+def validate_rif_document(uploaded_file):
+    extension = Path(uploaded_file.name).suffix.lower()
+    if uploaded_file.size > MAX_RIF_DOCUMENT_SIZE:
+        raise ValidationError('El documento del RIF no puede superar 5 MB.')
+
+    original_position = uploaded_file.tell()
+    try:
+        uploaded_file.seek(0)
+        if extension == '.pdf':
+            if uploaded_file.read(5) != b'%PDF-':
+                raise ValidationError('El archivo no contiene un PDF válido.')
+            return
+
+        expected_format = RIF_IMAGE_FORMATS.get(extension)
+        if not expected_format:
+            raise ValidationError(
+                'El documento del RIF debe ser JPG, PNG, WebP o PDF.',
+            )
+        try:
+            with Image.open(uploaded_file) as image:
+                if image.format != expected_format:
+                    raise ValidationError(
+                        'La extensión del archivo no coincide con su formato.',
+                    )
+                image.verify()
+        except (Image.DecompressionBombError, OSError, UnidentifiedImageError) as exc:
+            raise ValidationError('La imagen del RIF no es válida.') from exc
+    finally:
+        uploaded_file.seek(original_position)
 
 
 class ClienteFactura(models.Model):
@@ -56,6 +109,13 @@ class ClienteFactura(models.Model):
     )
     domicilio_fiscal = models.TextField(verbose_name='Domicilio fiscal')
     telefono = models.CharField(max_length=50, blank=True, null=True)
+    documento_rif = models.FileField(
+        upload_to=rif_document_upload_path,
+        storage=private_rif_storage,
+        validators=[validate_rif_document],
+        blank=True,
+        verbose_name='Documento del RIF',
+    )
     fecha_creacion = models.DateTimeField(auto_now_add=True)
     fecha_actualizacion = models.DateTimeField(auto_now=True)
 
@@ -184,8 +244,41 @@ class Factura(models.Model):
         default=Decimal('0.00'),
         editable=False,
     )
+    monto_anticipo = models.DecimalField(
+        max_digits=15,
+        decimal_places=2,
+        default=Decimal('0.00'),
+        validators=[MinValueValidator(Decimal('0.00'))],
+        verbose_name='Monto de anticipo abonado',
+    )
     fecha_creacion = models.DateTimeField(auto_now_add=True)
     fecha_actualizacion = models.DateTimeField(auto_now=True)
+    actualizado_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='facturas_actualizadas',
+        verbose_name='Última modificación por',
+    )
+    anulada = models.BooleanField(default=False, verbose_name='Anulada')
+    fecha_anulacion = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name='Fecha de anulación',
+    )
+    anulada_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='facturas_anuladas',
+        verbose_name='Anulada por',
+    )
+    motivo_anulacion = models.TextField(
+        blank=True,
+        verbose_name='Motivo de anulación',
+    )
 
     class Meta:
         ordering = ['-fecha_emision', '-id']
@@ -198,6 +291,10 @@ class Factura(models.Model):
         verbose_name = 'Factura'
         verbose_name_plural = 'Facturas'
 
+    @property
+    def saldo_pendiente(self):
+        return max(self.total - self.monto_anticipo, Decimal('0.00'))
+
     def clean(self):
         super().clean()
         self.rif = self.rif.strip().upper() if self.rif else self.rif
@@ -206,9 +303,48 @@ class Factura(models.Model):
             self.rif,
         ):
             raise ValidationError({'rif': RIF_VALIDATOR.message})
+        if self.pk and self.monto_anticipo > self.total:
+            raise ValidationError({
+                'monto_anticipo': (
+                    'El anticipo no puede ser mayor que el total de la factura.'
+                ),
+            })
 
     def __str__(self):
         return self.numero_factura
+
+
+class HistorialFactura(models.Model):
+    ACCION_CHOICES = [
+        ('creada', 'Creada'),
+        ('modificada', 'Modificada'),
+        ('anulada', 'Anulada'),
+        ('anticipo_reversado', 'Anticipo reversado'),
+    ]
+    factura = models.ForeignKey(
+        Factura,
+        on_delete=models.PROTECT,
+        related_name='historial',
+    )
+    usuario = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='historial_facturas',
+    )
+    accion = models.CharField(max_length=30, choices=ACCION_CHOICES)
+    motivo = models.TextField(blank=True)
+    cambios = models.JSONField(default=dict)
+    fecha = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-fecha', '-pk']
+        verbose_name = 'Historial de factura'
+        verbose_name_plural = 'Historial de facturas'
+
+    def __str__(self):
+        return f'{self.factura.numero_factura} · {self.accion}'
 
 
 class DetalleFactura(models.Model):
