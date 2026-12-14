@@ -10,13 +10,21 @@
     <div class="mb-7 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div class="flex items-start gap-5">
             <a href="{% url 'facturacion:lista' %}" class="mt-1 flex h-14 w-14 flex-shrink-0 items-center justify-center rounded-2xl border border-gray-100 bg-white text-gray-400 shadow-sm transition hover:border-intu-red/30 hover:text-intu-red" aria-label="Regresar a la página anterior"><i class="fas fa-arrow-left text-lg"></i></a>
-            <div><p class="mb-2 text-[11px] font-black uppercase tracking-[0.3em] text-slate-400">Factura emitida</p><h1 class="text-3xl font-black uppercase tracking-tighter text-intu-blue">{{ factura.numero_factura }}</h1><p class="mt-2 text-sm font-semibold text-slate-500">{{ factura.razon_social }} · {{ factura.rif }}</p></div>
+            <div><p class="mb-2 text-[11px] font-black uppercase tracking-[0.3em] text-slate-400">Factura emitida</p><h1 class="text-3xl font-black uppercase tracking-tighter text-intu-blue">{{ factura.numero_factura }}</h1><p class="mt-2 text-sm font-semibold text-slate-500">{{ factura.razon_social }} · {{ factura.rif }}</p>{% if factura.anulada %}<span class="mt-3 inline-flex rounded-full bg-red-100 px-4 py-2 text-[10px] font-black uppercase tracking-widest text-red-700">Factura anulada</span>{% endif %}</div>
         </div>
         <div class="flex flex-wrap gap-2">
-            <a href="{% url 'facturacion:editar' factura.pk %}" class="rounded-xl border border-slate-200 bg-white px-5 py-3 text-[10px] font-black uppercase tracking-widest text-slate-600"><i class="fas fa-pen mr-2"></i>Editar</a>
+            {% if not factura.anulada %}<a href="{% url 'facturacion:editar' factura.pk %}" class="rounded-xl border border-slate-200 bg-white px-5 py-3 text-[10px] font-black uppercase tracking-widest text-slate-600"><i class="fas fa-pen mr-2"></i>Editar</a>{% endif %}
             <a href="{% url 'facturacion:imprimir' factura.pk %}" target="_blank" class="rounded-xl bg-intu-blue px-5 py-3 text-[10px] font-black uppercase tracking-widest text-white"><i class="fas fa-print mr-2"></i>Imprimir</a>
         </div>
     </div>
+
+    {% if factura.anulada %}
+    <div class="mb-6 rounded-2xl border border-red-200 bg-red-50 p-5 text-sm text-red-900">
+        Anulada el {{ factura.fecha_anulacion|date:'d/m/Y H:i' }} por
+        {% if factura.anulada_por %}{{ factura.anulada_por.get_full_name|default:factura.anulada_por.get_username }}{% else %}un usuario no disponible{% endif %}.
+        Motivo: {{ factura.motivo_anulacion }}
+    </div>
+    {% endif %}
 
     <div class="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <section class="rounded-[2rem] border border-gray-100 bg-white p-6 shadow-sm sm:p-8 lg:col-span-2">
@@ -24,6 +32,7 @@
             <dl class="grid grid-cols-1 gap-5 sm:grid-cols-2">
                 <div><dt class="text-[10px] font-black uppercase tracking-widest text-slate-400">Fecha de emisión</dt><dd class="mt-1 text-sm font-bold text-slate-700">{{ factura.fecha_emision|date:'d/m/Y' }}</dd></div>
                 <div><dt class="text-[10px] font-black uppercase tracking-widest text-slate-400">Creada por</dt><dd class="mt-1 text-sm font-semibold text-slate-700">{% if factura.creado_por %}{{ factura.creado_por.get_full_name|default:factura.creado_por.get_username }}{% else %}No registrado (factura histórica){% endif %}</dd></div>
+                <div><dt class="text-[10px] font-black uppercase tracking-widest text-slate-400">Última modificación</dt><dd class="mt-1 text-sm font-semibold text-slate-700">{{ factura.fecha_actualizacion|date:'d/m/Y H:i' }}{% if factura.actualizado_por %} · {{ factura.actualizado_por.get_full_name|default:factura.actualizado_por.get_username }}{% endif %}</dd></div>
                 <div><dt class="text-[10px] font-black uppercase tracking-widest text-slate-400">Identificación</dt><dd class="mt-1 text-sm font-bold text-slate-700">{{ factura.rif }}</dd></div>
                 <div class="sm:col-span-2"><dt class="text-[10px] font-black uppercase tracking-widest text-slate-400">Domicilio fiscal</dt><dd class="mt-1 whitespace-pre-line text-sm font-semibold text-slate-700">{{ factura.domicilio_fiscal }}</dd></div>
                 <div><dt class="text-[10px] font-black uppercase tracking-widest text-slate-400">Teléfono</dt><dd class="mt-1 text-sm font-semibold text-slate-700">{{ factura.telefono|default:'—' }}</dd></div>
@@ -37,8 +46,30 @@
                 <div class="flex justify-between"><dt class="text-slate-500">Subtotal</dt><dd class="font-black">{{ factura.subtotal|moneda_factura }}</dd></div>
                 <div class="flex justify-between"><dt class="text-slate-500">IVA total</dt><dd class="font-black">{{ factura.iva|moneda_factura }}</dd></div>
                 <div class="flex justify-between border-t border-slate-100 pt-4"><dt class="font-black uppercase text-intu-blue">Total (Bs.)</dt><dd class="font-black text-intu-blue">{{ factura.total|moneda_factura }}</dd></div>
+                <div class="flex justify-between"><dt class="text-slate-500">Anticipo</dt><dd class="font-black">{{ factura.monto_anticipo|moneda_factura }}</dd></div>
+                <div class="flex justify-between border-t border-slate-100 pt-4"><dt class="font-black uppercase text-intu-blue">Saldo pendiente</dt><dd class="font-black text-intu-blue">{{ factura.saldo_pendiente|moneda_factura }}</dd></div>
             </dl>
         </section>
+        {% if not factura.anulada %}
+        <section class="grid grid-cols-1 gap-4 lg:col-span-3 md:grid-cols-2">
+            {% if factura.monto_anticipo > 0 %}
+            <form method="post" action="{% url 'facturacion:revertir_anticipo' factura.pk %}" class="rounded-2xl border border-amber-200 bg-amber-50 p-5">
+                {% csrf_token %}
+                <h2 class="mb-3 text-xs font-black uppercase tracking-widest text-amber-900">Revertir anticipo</h2>
+                <label for="reversar-motivo" class="mb-2 block text-xs font-bold text-amber-900">Motivo (obligatorio)</label>
+                <textarea id="reversar-motivo" name="motivo" minlength="5" maxlength="500" required rows="3" class="w-full rounded-xl border border-amber-200 p-3 text-sm"></textarea>
+                <button type="submit" class="mt-3 rounded-xl bg-amber-700 px-5 py-3 text-[10px] font-black uppercase tracking-widest text-white">Revertir anticipo</button>
+            </form>
+            {% endif %}
+            <form method="post" action="{% url 'facturacion:anular' factura.pk %}" class="rounded-2xl border border-red-200 bg-red-50 p-5">
+                {% csrf_token %}
+                <h2 class="mb-3 text-xs font-black uppercase tracking-widest text-red-900">Anular factura</h2>
+                <label for="anular-motivo" class="mb-2 block text-xs font-bold text-red-900">Motivo (obligatorio)</label>
+                <textarea id="anular-motivo" name="motivo" minlength="5" maxlength="500" required rows="3" class="w-full rounded-xl border border-red-200 p-3 text-sm"></textarea>
+                <button type="submit" class="mt-3 rounded-xl bg-red-700 px-5 py-3 text-[10px] font-black uppercase tracking-widest text-white">Anular factura</button>
+            </form>
+        </section>
+        {% endif %}
         <section class="overflow-hidden rounded-[2rem] border border-gray-100 bg-white shadow-sm lg:col-span-3">
             <div class="border-b border-slate-100 px-6 py-5"><h2 class="text-xs font-black uppercase tracking-widest text-intu-blue">Ítems</h2></div>
             <div class="overflow-x-auto">
@@ -50,6 +81,18 @@
                         {% empty %}<tr><td colspan="5" class="px-6 py-10 text-center text-xs text-slate-400">Sin ítems.</td></tr>{% endfor %}
                     </tbody>
                 </table>
+            </div>
+        </section>
+        <section class="overflow-hidden rounded-[2rem] border border-gray-100 bg-white shadow-sm lg:col-span-3">
+            <div class="border-b border-slate-100 px-6 py-5"><h2 class="text-xs font-black uppercase tracking-widest text-intu-blue">Historial de cambios</h2></div>
+            <div class="divide-y divide-slate-100">
+                {% for registro in factura.historial.all %}
+                <article class="space-y-2 px-6 py-5 text-xs">
+                    <p class="font-black text-slate-800">{{ registro.get_accion_display|default:registro.accion }} · {{ registro.fecha|date:'d/m/Y H:i' }} · {% if registro.usuario %}{{ registro.usuario.get_full_name|default:registro.usuario.get_username }}{% else %}Usuario no disponible{% endif %}</p>
+                    {% if registro.motivo %}<p class="text-slate-600">Motivo: {{ registro.motivo }}</p>{% endif %}
+                    <details><summary class="cursor-pointer font-bold text-intu-blue">Ver cambios registrados</summary><pre class="mt-2 overflow-x-auto whitespace-pre-wrap rounded-xl bg-slate-50 p-3 text-[10px]">{{ registro.cambios }}</pre></details>
+                </article>
+                {% empty %}<p class="px-6 py-8 text-sm text-slate-500">Sin cambios registrados.</p>{% endfor %}
             </div>
         </section>
     </div>

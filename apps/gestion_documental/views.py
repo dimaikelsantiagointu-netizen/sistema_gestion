@@ -145,9 +145,9 @@ def dashboard(request):
         limit=8,
         most_common=True,
     )
-    por_fecha = _chart_data(
+    por_anio = _chart_data(
         registros_filtrados,
-        'fecha_registro',
+        'fecha_registro__year',
         limit=5,
         newest_first=True,
     )
@@ -157,7 +157,12 @@ def dashboard(request):
         .distinct()
         .count()
     )
-    recientes = registros_filtrados[:5]
+    pagina = Paginator(
+        registros_filtrados,
+        DEFAULT_PAGE_SIZE,
+    ).get_page(request.GET.get('page'))
+    query_params = request.GET.copy()
+    query_params.pop('page', None)
 
     return render(request, 'gestion_documental/dashboard.html', {
         'filtros': filtros,
@@ -165,8 +170,10 @@ def dashboard(request):
         'por_estado': por_estado,
         'tipos_documento_presentes': tipos_presentes,
         'por_titular': por_titular,
-        'por_fecha': por_fecha,
-        'expedientes_recientes': recientes,
+        'por_anio': por_anio,
+        'pagina': pagina,
+        'per_page': DEFAULT_PAGE_SIZE,
+        'query_params': query_params,
     })
 
 

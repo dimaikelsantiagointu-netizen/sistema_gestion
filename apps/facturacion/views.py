@@ -6,9 +6,9 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
-from django.db import DataError, IntegrityError
+from django.db import DataError, IntegrityError, transaction
 from django.db.models import Count, Q
-from django.http import HttpResponse
+from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
@@ -40,6 +40,7 @@ from .forms import (
     FiltroFacturasForm,
     FacturaForm,
     MAX_ITEMS_PER_FACTURA,
+    MotivoFacturaForm,
     SeleccionarReciboForm,
     TipoItemFacturaForm,
 )
@@ -47,6 +48,7 @@ from .models import (
     TIPO_ITEM_CATEGORIA_CHOICES,
     ClienteFactura,
     Factura,
+    HistorialFactura,
     TipoItemFactura,
 )
 from .services import guardar_factura
@@ -74,9 +76,15 @@ def factura_admin_required(view_func):
 def _facturas_filtradas(form):
     facturas = Factura.objects.select_related('recibo_pago')
     if not form.is_valid():
-        return facturas
+        return facturas.filter(anulada=False)
 
     filtros = form.cleaned_data
+    estado = filtros.get('estado_factura') or 'vigentes'
+    if estado == 'vigentes':
+        facturas = facturas.filter(anulada=False)
+    elif estado == 'anuladas':
+        facturas = facturas.filter(anulada=True)
+
     query = filtros.get('q', '').strip()
     if query:
         criteria = (
@@ -214,6 +222,9 @@ def exportar_facturas_excel(request):
         'Cliente',
         'Identificación',
         'Monto total (Bs.)',
+        'Anticipo (Bs.)',
+        'Saldo pendiente (Bs.)',
+        'Estado',
     ])
     for cell in sheet[1]:
         cell.font = Font(bold=True, color='FFFFFF')
@@ -231,9 +242,13 @@ def exportar_facturas_excel(request):
             _nombre_celda_excel(factura.razon_social),
             _nombre_celda_excel(factura.rif),
             factura.total,
+            factura.monto_anticipo,
+            factura.saldo_pendiente,
+            'Anulada' if factura.anulada else 'Vigente',
         ])
         sheet.cell(row=sheet.max_row, column=2).number_format = 'dd/mm/yyyy'
-        sheet.cell(row=sheet.max_row, column=5).number_format = '#,##0.00'
+        for column in (5, 6, 7):
+            sheet.cell(row=sheet.max_row, column=column).number_format = '#,##0.00'
 
     sheet.freeze_panes = 'A2'
     sheet.auto_filter.ref = sheet.dimensions
@@ -243,6 +258,9 @@ def exportar_facturas_excel(request):
         'C': 40,
         'D': 22,
         'E': 22,
+        'F': 22,
+        'G': 22,
+        'H': 16,
     }.items():
         sheet.column_dimensions[column].width = width
 
@@ -322,6 +340,9 @@ def exportar_facturas_pdf(request):
         'Cliente',
         'Identificación',
         'Monto total (Bs.)',
+        'Anticipo (Bs.)',
+        'Saldo pendiente (Bs.)',
+        'Estado',
     ]
     rows = [[Paragraph(escape(label), header_style) for label in headers]]
     for factura in facturas:
@@ -331,6 +352,9 @@ def exportar_facturas_pdf(request):
             Paragraph(escape(factura.razon_social), cell_style),
             Paragraph(escape(factura.rif), cell_style),
             Paragraph(_total_formateado(factura.total), cell_style),
+            Paragraph(_total_formateado(factura.monto_anticipo), cell_style),
+            Paragraph(_total_formateado(factura.saldo_pendiente), cell_style),
+            Paragraph('Anulada' if factura.anulada else 'Vigente', cell_style),
         ])
     sin_resultados = not facturas
     if sin_resultados:
@@ -343,11 +367,14 @@ def exportar_facturas_pdf(request):
             '',
             '',
             '',
+            '',
+            '',
+            '',
         ])
 
     table = Table(
         rows,
-        colWidths=[125, 65, 260, 120, 162],
+        colWidths=[95, 55, 205, 95, 90, 90, 90, 65],
         repeatRows=1,
     )
     table.setStyle(TableStyle([
@@ -438,7 +465,7 @@ def lista_clientes(request):
 @factura_admin_required
 @require_http_methods(['GET', 'POST'])
 def crear_cliente(request):
-    form = ClienteFacturaForm(request.POST or None)
+    form = ClienteFacturaForm(request.POST or None, request.FILES or None)
     if request.method == 'POST' and form.is_valid():
         form.save()
         messages.success(request, 'Cliente registrado correctamente.')
@@ -453,7 +480,11 @@ def crear_cliente(request):
 @require_http_methods(['GET', 'POST'])
 def editar_cliente(request, pk):
     cliente = get_object_or_404(ClienteFactura, pk=pk)
-    form = ClienteFacturaForm(request.POST or None, instance=cliente)
+    form = ClienteFacturaForm(
+        request.POST or None,
+        request.FILES or None,
+        instance=cliente,
+    )
     if request.method == 'POST' and form.is_valid():
         form.save()
         messages.success(request, 'Cliente actualizado correctamente.')
@@ -463,6 +494,20 @@ def editar_cliente(request, pk):
         'titulo': 'Editar cliente',
         'cliente': cliente,
     })
+
+
+@factura_admin_required
+def descargar_rif_cliente(request, pk):
+    cliente = get_object_or_404(ClienteFactura, pk=pk)
+    if not cliente.documento_rif:
+        raise Http404('El cliente no tiene un documento RIF.')
+    if not cliente.documento_rif.storage.exists(cliente.documento_rif.name):
+        raise Http404('El documento RIF no está disponible.')
+    return FileResponse(
+        cliente.documento_rif.open('rb'),
+        as_attachment=True,
+        filename=cliente.documento_rif.name.rsplit('/', 1)[-1],
+    )
 
 
 @factura_admin_required
@@ -538,7 +583,15 @@ def _render_factura_form(
 def _guardar_y_responder(request, form, formset):
     try:
         factura = guardar_factura(form, formset, request.user)
-    except (DataError, IntegrityError, ValidationError):
+    except ValidationError as exc:
+        logger.info('Validación impidió guardar una factura: %s', exc)
+        if hasattr(exc, 'message_dict'):
+            for field, errors in exc.message_dict.items():
+                form.add_error(field if field in form.fields else None, errors)
+        else:
+            form.add_error(None, exc)
+        return None
+    except (DataError, IntegrityError):
         logger.exception('No se pudo guardar la factura.')
         messages.error(
             request,
@@ -609,17 +662,28 @@ def detalle_factura(request, pk):
     factura = get_object_or_404(
         Factura.objects.select_related(
             'creado_por',
+            'actualizado_por',
+            'anulada_por',
             'recibo_pago',
-        ).prefetch_related('items'),
+        ).prefetch_related(
+            'items',
+            'historial__usuario',
+        ),
         pk=pk,
     )
-    return render(request, 'facturas/detalle.html', {'factura': factura})
+    return render(request, 'facturas/detalle.html', {
+        'factura': factura,
+        'motivo_form': MotivoFacturaForm(),
+    })
 
 
 @factura_admin_required
 @require_http_methods(['GET', 'POST'])
 def editar_factura(request, pk):
     factura = get_object_or_404(Factura, pk=pk)
+    if factura.anulada:
+        messages.error(request, 'No se puede editar una factura anulada.')
+        return redirect('facturacion:detalle', pk=factura.pk)
     form = FacturaForm(
         request.POST or None,
         instance=factura,
@@ -641,6 +705,89 @@ def editar_factura(request, pk):
         'Editar factura',
         factura,
     )
+
+
+@factura_admin_required
+@require_http_methods(['POST'])
+def anular_factura(request, pk):
+    form = MotivoFacturaForm(request.POST)
+    if not form.is_valid():
+        messages.error(request, 'Indica un motivo válido para anular la factura.')
+        return redirect('facturacion:detalle', pk=pk)
+
+    with transaction.atomic():
+        factura = get_object_or_404(
+            Factura.objects.select_for_update(),
+            pk=pk,
+        )
+        if factura.anulada:
+            messages.error(request, 'La factura ya está anulada.')
+            return redirect('facturacion:detalle', pk=pk)
+        factura.anulada = True
+        factura.fecha_anulacion = timezone.now()
+        factura.anulada_por = request.user
+        factura.motivo_anulacion = form.cleaned_data['motivo']
+        factura.actualizado_por = request.user
+        factura.save(update_fields=[
+            'anulada',
+            'fecha_anulacion',
+            'anulada_por',
+            'motivo_anulacion',
+            'actualizado_por',
+            'fecha_actualizacion',
+        ])
+        HistorialFactura.objects.create(
+            factura=factura,
+            usuario=request.user,
+            accion='anulada',
+            motivo=form.cleaned_data['motivo'],
+            cambios={'anulada': {'antes': False, 'despues': True}},
+        )
+    messages.success(request, 'Factura anulada; se conservó su número e historial.')
+    return redirect('facturacion:detalle', pk=pk)
+
+
+@factura_admin_required
+@require_http_methods(['POST'])
+def revertir_anticipo(request, pk):
+    form = MotivoFacturaForm(request.POST)
+    if not form.is_valid():
+        messages.error(request, 'Indica un motivo válido para revertir el anticipo.')
+        return redirect('facturacion:detalle', pk=pk)
+
+    with transaction.atomic():
+        factura = get_object_or_404(
+            Factura.objects.select_for_update(),
+            pk=pk,
+        )
+        if factura.anulada:
+            messages.error(request, 'No se puede modificar el anticipo de una factura anulada.')
+            return redirect('facturacion:detalle', pk=pk)
+        monto_anterior = factura.monto_anticipo
+        if monto_anterior <= 0:
+            messages.error(request, 'La factura no tiene un anticipo para revertir.')
+            return redirect('facturacion:detalle', pk=pk)
+        factura.monto_anticipo = 0
+        factura.actualizado_por = request.user
+        factura.save(update_fields=[
+            'monto_anticipo',
+            'actualizado_por',
+            'fecha_actualizacion',
+        ])
+        HistorialFactura.objects.create(
+            factura=factura,
+            usuario=request.user,
+            accion='anticipo_reversado',
+            motivo=form.cleaned_data['motivo'],
+            cambios={
+                'monto_anticipo': {
+                    'antes': str(monto_anterior),
+                    'despues': str(factura.monto_anticipo),
+                },
+            },
+        )
+    messages.success(request, 'El anticipo fue revertido y quedó registrado en el historial.')
+    return redirect('facturacion:detalle', pk=pk)
 
 
 @factura_admin_required
@@ -749,6 +896,13 @@ def imprimir_factura(request, pk):
             cell(factura.condiciones_pago),
         ],
     ]
+    if factura.anulada:
+        rows.append([
+            cell('Estado:', label_style),
+            cell('ANULADA'),
+            cell('Motivo:', label_style),
+            cell(factura.motivo_anulacion),
+        ])
     item_header_row = len(rows)
     rows.append([
         cell('Cantidad', header_style),
@@ -803,6 +957,18 @@ def imprimir_factura(request, pk):
             cell('Total (Bs.)', label_style),
             cell(_total_formateado(factura.total), right_style),
         ],
+        [
+            '',
+            '',
+            cell('Anticipo (Bs.)', label_style),
+            cell(_total_formateado(factura.monto_anticipo), right_style),
+        ],
+        [
+            '',
+            '',
+            cell('Saldo pendiente (Bs.)', label_style),
+            cell(_total_formateado(factura.saldo_pendiente), right_style),
+        ],
     ])
 
     table = Table(rows, colWidths=detail_widths)
@@ -822,9 +988,9 @@ def imprimir_factura(request, pk):
         ('ALIGN', (0, item_header_row), (-1, item_header_row), 'CENTER'),
         ('ALIGN', (0, first_item_row), (1, last_item_row), 'CENTER'),
         ('ALIGN', (2, first_item_row), (3, last_item_row), 'RIGHT'),
-        ('SPAN', (0, totals_start_row), (1, totals_start_row + 2)),
+        ('SPAN', (0, totals_start_row), (1, totals_start_row + 4)),
         ('LINEABOVE', (0, totals_start_row), (0, totals_start_row), 0.75, colors.black),
-        ('VALIGN', (0, totals_start_row), (1, totals_start_row + 2), 'BOTTOM'),
+        ('VALIGN', (0, totals_start_row), (1, totals_start_row + 4), 'BOTTOM'),
     ]
     table.setStyle(TableStyle(table_style))
     document.build([table])

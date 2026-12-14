@@ -70,7 +70,7 @@
         <summary class="flex cursor-pointer items-center justify-between gap-4 px-5 py-4 sm:px-6">
             <div>
                 <h2 class="text-xs font-black uppercase tracking-widest text-intu-blue">Gráficas de expedientes</h2>
-                <p class="mt-1 text-[11px] text-slate-400">Distribución por estado, titular y fecha.</p>
+                <p class="mt-1 text-[11px] text-slate-400">Distribución por estado, titular y año de registro.</p>
             </div>
             <span class="whitespace-nowrap text-[10px] font-black uppercase tracking-widest text-intu-red">Ver gráficas</span>
         </summary>
@@ -92,10 +92,10 @@
             </div>
         </section>
         <section class="rounded-[2rem] border border-gray-100 bg-white p-6 shadow-sm">
-            <div class="mb-3 flex items-center gap-3"><i class="fas fa-calendar-days text-intu-red"></i><div><h2 class="text-xs font-black uppercase tracking-widest text-intu-blue">Expedientes por fecha</h2><p class="mt-1 text-[10px] text-slate-400">Últimas 5 fechas con registros</p></div></div>
+            <div class="mb-3 flex items-center gap-3"><i class="fas fa-calendar-days text-intu-red"></i><div><h2 class="text-xs font-black uppercase tracking-widest text-intu-blue">Expedientes por año de registro</h2><p class="mt-1 text-[10px] text-slate-400">Últimos 5 años con registros</p></div></div>
             <div class="space-y-2">
-                {% for item in por_fecha %}
-                <div><div class="mb-1 flex justify-between gap-3 text-xs"><span class="truncate font-bold text-slate-600">{{ item.label|date:'d/m/Y' }}</span><span class="font-black text-intu-blue">{{ item.total }}</span></div><div class="h-1.5 overflow-hidden rounded-full bg-slate-100"><div class="h-full rounded-full bg-amber-500" style="width: {{ item.porcentaje }}%"></div></div></div>
+                {% for item in por_anio %}
+                <div><div class="mb-1 flex justify-between gap-3 text-xs"><span class="truncate font-bold text-slate-600">{{ item.label }}</span><span class="font-black text-intu-blue">{{ item.total }}</span></div><div class="h-1.5 overflow-hidden rounded-full bg-slate-100"><div class="h-full rounded-full bg-amber-500" style="width: {{ item.porcentaje }}%"></div></div></div>
                 {% empty %}<p class="py-6 text-center text-xs font-medium text-slate-400">Sin datos para mostrar.</p>{% endfor %}
             </div>
         </section>
@@ -104,30 +104,39 @@
 
     <section class="overflow-hidden rounded-[2rem] border border-gray-100 bg-white shadow-sm">
         <div class="flex flex-col justify-between gap-3 border-b border-slate-100 px-5 py-4 sm:flex-row sm:items-center sm:px-6">
-            <div><h2 class="text-xs font-black uppercase tracking-widest text-intu-blue">Registros recientes</h2><p class="mt-1 text-[11px] text-slate-400">Máximo 5 expedientes según los filtros seleccionados.</p></div>
+            <div><h2 class="text-sm font-black uppercase tracking-widest text-intu-blue">Registros recientes</h2><p class="mt-1 text-xs text-slate-500">Expedientes más recientes según los filtros seleccionados.</p></div>
             <a href="{% url 'gestion_documental:lista' %}" class="text-[10px] font-black uppercase tracking-widest text-intu-red hover:text-red-800">Ver todos <i class="fas fa-arrow-right ml-1"></i></a>
         </div>
         <div class="overflow-x-auto">
             <table class="w-full min-w-[680px] text-left">
-                <thead class="bg-slate-50 text-[10px] uppercase tracking-widest text-slate-400"><tr><th class="px-4 py-2.5">Expediente</th><th class="px-4 py-2.5">Titular y ubicación</th><th class="px-4 py-2.5">Fecha</th><th class="px-4 py-2.5"></th></tr></thead>
+                <thead class="bg-slate-50 text-xs uppercase tracking-widest text-slate-500"><tr><th class="px-5 py-4">Expediente</th><th class="px-5 py-4">Titular y ubicación</th><th class="px-5 py-4">Fecha</th><th class="px-5 py-4"></th></tr></thead>
                 <tbody class="divide-y divide-slate-100">
-                    {% for expediente in expedientes_recientes %}
-                    <tr class="text-[11px] hover:bg-slate-50/70">
-                        <td class="px-4 py-2.5">
+                    {% for expediente in pagina %}
+                    <tr class="text-sm hover:bg-slate-50/70">
+                        <td class="px-5 py-5">
                             <span class="block font-black text-intu-blue">{{ expediente.codigo }}</span>
-                            <span class="mt-0.5 block text-[10px] text-slate-500">{{ expediente.tipo_documento.nombre|default:'—' }}</span>
+                            <span class="mt-1 block text-xs text-slate-500">{{ expediente.tipo_documento.nombre|default:'—' }}</span>
                         </td>
-                        <td class="px-4 py-2.5">
+                        <td class="px-5 py-5">
                             <span class="block font-bold text-slate-700">{{ expediente.titular.nombre }}</span>
-                            <span class="mt-0.5 block text-[10px] text-slate-500">{{ expediente.oficina_registro_publico.nombre|default:'—' }} · {{ expediente.estado.nombre }}</span>
+                            <span class="mt-1 block text-xs text-slate-500">{{ expediente.oficina_registro_publico.nombre|default:'—' }} · {{ expediente.estado.nombre }}</span>
                         </td>
-                        <td class="whitespace-nowrap px-4 py-2.5 text-slate-600">{{ expediente.fecha_registro|date:'d/m/Y' }}</td>
-                        <td class="px-4 py-2.5 text-right"><a href="{% url 'gestion_documental:detalle' expediente.pk %}" class="font-black uppercase tracking-widest text-intu-red">Ver</a></td>
+                        <td class="whitespace-nowrap px-5 py-5 text-slate-600">{{ expediente.fecha_registro|date:'d/m/Y' }}</td>
+                        <td class="px-5 py-5 text-right"><a href="{% url 'gestion_documental:detalle' expediente.pk %}" class="inline-flex rounded-lg px-3 py-2 text-xs font-black uppercase tracking-widest text-intu-red hover:bg-red-50">Ver</a></td>
                     </tr>
-                    {% empty %}<tr><td colspan="4" class="px-4 py-8 text-center text-xs font-bold text-slate-400">Todavía no hay expedientes registrados.</td></tr>{% endfor %}
+                    {% empty %}<tr><td colspan="4" class="px-5 py-10 text-center text-sm font-bold text-slate-400">Todavía no hay expedientes registrados.</td></tr>{% endfor %}
                 </tbody>
             </table>
         </div>
+        {% if pagina.has_other_pages %}
+        <div class="flex flex-col gap-3 border-t border-slate-100 px-5 py-4 text-xs font-bold text-slate-500 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+            <span>Página {{ pagina.number }} de {{ pagina.paginator.num_pages }} · {{ pagina.paginator.count }} expedientes · {{ per_page }} por página</span>
+            <div class="flex gap-2">
+                {% if pagina.has_previous %}<a class="rounded-lg border border-slate-200 px-4 py-2 hover:bg-slate-50" href="?{% if query_params %}{{ query_params.urlencode }}&amp;{% endif %}page={{ pagina.previous_page_number }}">Anterior</a>{% endif %}
+                {% if pagina.has_next %}<a class="rounded-lg border border-slate-200 px-4 py-2 hover:bg-slate-50" href="?{% if query_params %}{{ query_params.urlencode }}&amp;{% endif %}page={{ pagina.next_page_number }}">Siguiente</a>{% endif %}
+            </div>
+        </div>
+        {% endif %}
     </section>
 </div>
 {% endblock %}

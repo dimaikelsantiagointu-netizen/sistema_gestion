@@ -113,6 +113,19 @@ class FacturaForm(IdentificacionFormMixin, forms.ModelForm):
         label='Condiciones de pago',
         widget=forms.Select(attrs={'class': INPUT_CLASS}),
     )
+    monto_anticipo = forms.DecimalField(
+        required=False,
+        min_value=Decimal('0.00'),
+        max_digits=15,
+        decimal_places=2,
+        initial=Decimal('0.00'),
+        label='Anticipo abonado (Bs.)',
+        widget=forms.NumberInput(attrs={
+            'class': INPUT_CLASS,
+            'min': '0',
+            'step': '0.01',
+        }),
+    )
     tiene_recibo = forms.ChoiceField(
         choices=[
             ('no', 'No'),
@@ -136,6 +149,7 @@ class FacturaForm(IdentificacionFormMixin, forms.ModelForm):
             'domicilio_fiscal',
             'telefono',
             'condiciones_pago',
+            'monto_anticipo',
         ]
         widgets = {
             'recibo_pago': forms.HiddenInput(),
@@ -220,9 +234,13 @@ class FacturaForm(IdentificacionFormMixin, forms.ModelForm):
                 self.initial['telefono'] = client_prefill.telefono
         if self.instance.pk:
             self.fields.pop('fecha_emision')
+            self.fields.pop('monto_anticipo')
 
     def clean_razon_social(self):
         return self.cleaned_data['razon_social'].strip()
+
+    def clean_monto_anticipo(self):
+        return self.cleaned_data.get('monto_anticipo') or Decimal('0.00')
 
     def clean(self):
         cleaned_data = super().clean()
@@ -272,6 +290,7 @@ class ClienteFacturaForm(IdentificacionFormMixin, forms.ModelForm):
             'rif',
             'domicilio_fiscal',
             'telefono',
+            'documento_rif',
         ]
         widgets = {
             'razon_social': forms.TextInput(attrs={'class': INPUT_CLASS}),
@@ -287,6 +306,12 @@ class ClienteFacturaForm(IdentificacionFormMixin, forms.ModelForm):
                 attrs={'class': INPUT_CLASS, 'rows': 3},
             ),
             'telefono': forms.TextInput(attrs={'class': INPUT_CLASS}),
+            'documento_rif': forms.FileInput(
+                attrs={
+                    'class': INPUT_CLASS,
+                    'accept': '.jpg,.jpeg,.png,.webp,.pdf',
+                },
+            ),
         }
         labels = {
             'rif': 'Número de identificación',
@@ -294,6 +319,7 @@ class ClienteFacturaForm(IdentificacionFormMixin, forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields['documento_rif'].required = not bool(self.instance.pk)
         if self.instance.pk:
             self._set_identification_initial(self.instance.rif)
 
@@ -465,6 +491,19 @@ class BuscarClientesForm(forms.Form):
 PAGE_SIZE_OPTIONS = (10, 25, 50, 100)
 
 
+class MotivoFacturaForm(forms.Form):
+    motivo = forms.CharField(
+        min_length=5,
+        max_length=500,
+        label='Motivo',
+        widget=forms.Textarea(attrs={
+            'class': INPUT_CLASS,
+            'rows': 3,
+            'maxlength': 500,
+        }),
+    )
+
+
 class FiltroFacturasForm(forms.Form):
     q = forms.CharField(
         required=False,
@@ -513,6 +552,17 @@ class FiltroFacturasForm(forms.Form):
             ('si', 'Con recibo'),
             ('no', 'Sin recibo'),
         ],
+        widget=forms.Select(attrs={'class': INPUT_CLASS}),
+    )
+    estado_factura = forms.ChoiceField(
+        required=False,
+        label='Estado',
+        choices=[
+            ('vigentes', 'Vigentes'),
+            ('anuladas', 'Anuladas'),
+            ('todas', 'Todas'),
+        ],
+        initial='vigentes',
         widget=forms.Select(attrs={'class': INPUT_CLASS}),
     )
     page_size = forms.ChoiceField(

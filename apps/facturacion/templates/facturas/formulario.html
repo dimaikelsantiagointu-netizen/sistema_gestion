@@ -89,6 +89,9 @@
                 <div class="flex justify-between border-b border-slate-100 py-2 text-xs"><span class="font-bold text-slate-500">Subtotal</span><output id="subtotal-preview" class="font-black text-slate-800">0,00</output></div>
                 <div class="flex justify-between border-b border-slate-100 py-2 text-xs"><span class="font-bold text-slate-500">IVA total</span><output id="iva-preview" class="font-black text-slate-800">0,00</output></div>
                 <div class="flex justify-between rounded-xl bg-blue-50 px-4 py-3 text-sm"><span class="font-black uppercase text-intu-blue">Total (Bs.)</span><output id="total-preview" class="font-black text-intu-blue">0,00</output></div>
+                {% if not factura %}
+                <div class="flex justify-between border-b border-slate-100 py-2 text-xs"><span class="font-bold text-slate-500">Saldo pendiente</span><output id="balance-preview" class="font-black text-slate-800">0,00</output></div>
+                {% endif %}
                 <p class="text-right text-[10px] text-slate-400">El IVA se calcula por ítem y se suma. El servidor recalcula y valida los importes.</p>
             </div>
         </section>
@@ -112,5 +115,5 @@
     }
 
 </style>
-<script src="{% static 'facturas/factura_form.js' %}?v=6" defer></script>
+<script src="{% static 'facturas/factura_form.js' %}?v=7" defer></script>
 {% endblock %}

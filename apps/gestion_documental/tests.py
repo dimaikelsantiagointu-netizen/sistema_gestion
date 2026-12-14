@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
@@ -544,7 +544,7 @@ class GestionDocumentalTests(TestCase):
         self.assertEqual(0, response.context['total_expedientes'])
         self.assertContains(response, 'La fecha final debe ser posterior a la inicial.')
 
-    def test_dashboard_limits_recent_expedientes_to_five(self):
+    def test_dashboard_paginates_recent_expedientes_and_preserves_filters(self):
         admin = get_user_model().objects.create_superuser(
             username='recent-expedientes-admin',
             email='recent-expedientes-admin@example.com',
@@ -552,21 +552,39 @@ class GestionDocumentalTests(TestCase):
         )
         self.client.force_login(admin)
         expedientes = []
-        for index in range(7):
+        for index in range(12):
             expediente = self.crear_expediente(
                 numero_protocolo=f'PROTO-{index}',
+                fecha_registro=date(2026, 1, 1),
             )
             expediente.save()
             expedientes.append(expediente)
 
-        response = self.client.get(reverse('gestion_documental:dashboard'))
-        recientes = list(response.context['expedientes_recientes'])
+        dashboard_url = reverse('gestion_documental:dashboard')
+        response = self.client.get(
+            dashboard_url,
+            {'fecha_desde': '2026-01-01'},
+        )
+        first_page = response.context['pagina']
 
-        self.assertEqual(7, response.context['total_expedientes'])
-        self.assertEqual(5, len(recientes))
-        self.assertEqual(expedientes[-1].pk, recientes[0].pk)
-        self.assertNotIn(expedientes[0].pk, [expediente.pk for expediente in recientes])
-        self.assertContains(response, 'Máximo 5 expedientes')
+        self.assertEqual(12, response.context['total_expedientes'])
+        self.assertEqual(10, first_page.paginator.per_page)
+        self.assertEqual(10, len(first_page))
+        self.assertEqual(expedientes[-1].pk, first_page[0].pk)
+        self.assertNotIn(expedientes[0].pk, [expediente.pk for expediente in first_page])
+        self.assertContains(response, 'fecha_desde=2026-01-01&amp;page=2')
+
+        second_page_response = self.client.get(
+            dashboard_url,
+            {'fecha_desde': '2026-01-01', 'page': '2'},
+        )
+        second_page = second_page_response.context['pagina']
+        self.assertEqual(2, second_page.number)
+        self.assertEqual(2, len(second_page))
+        self.assertEqual(
+            {expedientes[0].pk, expedientes[1].pk},
+            {expediente.pk for expediente in second_page},
+        )
 
     def test_dashboard_graphs_are_collapsed_by_default(self):
         admin = get_user_model().objects.create_superuser(
@@ -587,30 +605,33 @@ class GestionDocumentalTests(TestCase):
         self.assertContains(response, 'Ver gráficas')
         self.assertNotIn(' open', details_tag)
 
-    def test_dashboard_date_chart_only_shows_five_most_recent_dates(self):
+    def test_dashboard_year_chart_groups_expedientes_and_shows_five_most_recent_years(self):
         admin = get_user_model().objects.create_superuser(
-            username='date-chart-admin',
-            email='date-chart-admin@example.com',
+            username='year-chart-admin',
+            email='year-chart-admin@example.com',
             password='test-password',
         )
         self.client.force_login(admin)
-        first_date = date(2026, 1, 1)
-        for days_after_start in range(7):
+        for year in range(2020, 2027):
             self.crear_expediente(
-                fecha_registro=first_date + timedelta(days=days_after_start),
+                numero_protocolo=f'PROTO-{year}',
+                fecha_registro=date(year, 1, 1),
             ).save()
+        self.crear_expediente(
+            numero_protocolo='PROTO-2026-2',
+            fecha_registro=date(2026, 12, 31),
+        ).save()
 
         response = self.client.get(reverse('gestion_documental:dashboard'))
-        chart_dates = [
-            item['label']
-            for item in response.context['por_fecha']
-        ]
+        chart_years = response.context['por_anio']
 
-        self.assertEqual(7, response.context['total_expedientes'])
-        self.assertEqual(5, len(chart_dates))
-        self.assertEqual(first_date + timedelta(days=6), chart_dates[0])
-        self.assertEqual(first_date + timedelta(days=2), chart_dates[-1])
-        self.assertContains(response, 'Últimas 5 fechas con registros')
+        self.assertEqual(8, response.context['total_expedientes'])
+        self.assertEqual(
+            [(2026, 2), (2025, 1), (2024, 1), (2023, 1), (2022, 1)],
+            [(item['label'], item['total']) for item in chart_years],
+        )
+        self.assertContains(response, 'Últimos 5 años con registros')
+        self.assertContains(response, 'Expedientes por año de registro')
 
     def test_catalog_manager_can_add_and_deactivate_document_types(self):
         user = self.crear_usuario_con_permisos_catalogos(

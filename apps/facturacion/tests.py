@@ -8,6 +8,7 @@ from django import forms
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.exceptions import ValidationError
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.test import TestCase, TransactionTestCase
@@ -251,6 +252,9 @@ class FacturacionTests(TestCase):
                 'Cliente',
                 'Identificación',
                 'Monto total (Bs.)',
+                'Anticipo (Bs.)',
+                'Saldo pendiente (Bs.)',
+                'Estado',
             ),
             rows[0],
         )
@@ -799,11 +803,27 @@ class FacturacionTests(TestCase):
                 'rif': 'AB123CD',
                 'domicilio_fiscal': 'Dirección registrada',
                 'telefono': '555-0100',
+                'documento_rif': SimpleUploadedFile(
+                    'rif.pdf',
+                    b'%PDF-1.4 documento de prueba',
+                    content_type='application/pdf',
+                ),
             },
         )
         self.assertRedirects(response, reverse('facturacion:clientes'))
         cliente = ClienteFactura.objects.get()
         self.assertEqual('E-AB123CD', cliente.rif)
+        self.assertTrue(cliente.documento_rif.name.startswith('rif/'))
+        self.addCleanup(
+            cliente.documento_rif.storage.delete,
+            cliente.documento_rif.name,
+        )
+        self.assertEqual(
+            200,
+            self.client.get(
+                reverse('facturacion:descargar_rif', args=[cliente.pk]),
+            ).status_code,
+        )
 
         response = self.client.get(reverse('facturacion:lista'))
         self.assertContains(response, 'Seleccionar cliente')
@@ -857,6 +877,143 @@ class FacturacionTests(TestCase):
         cliente.save()
         factura.refresh_from_db()
         self.assertEqual('Cliente extranjero', factura.razon_social)
+
+    def test_customer_registration_requires_a_valid_rif_document(self):
+        self.client.force_login(
+            self.crear_usuario('rif-required-admin', rol='admin'),
+        )
+        response = self.client.post(
+            reverse('facturacion:crear_cliente'),
+            {
+                'razon_social': 'Cliente sin RIF',
+                'tipo_identificacion': 'J',
+                'rif': '12345678-9',
+                'domicilio_fiscal': 'Dirección',
+                'telefono': '555-0100',
+            },
+        )
+        self.assertEqual(200, response.status_code)
+        self.assertIn('documento_rif', response.context['form'].errors)
+        self.assertFalse(ClienteFactura.objects.exists())
+
+    def test_advance_is_saved_and_reversal_is_audited(self):
+        self.client.force_login(
+            self.crear_usuario('advance-admin', rol='admin'),
+        )
+        response = self.client.post(
+            reverse('facturacion:crear'),
+            self.datos_factura(
+                fecha_emision='2026-11-29',
+                monto_anticipo='0.02',
+            ),
+        )
+        self.assertEqual(302, response.status_code)
+        factura = Factura.objects.get()
+        self.assertEqual(Decimal('0.02'), factura.monto_anticipo)
+        self.assertEqual(Decimal('0.04'), factura.saldo_pendiente)
+        self.assertEqual('creada', factura.historial.get().accion)
+
+        response = self.client.post(
+            reverse('facturacion:revertir_anticipo', args=[factura.pk]),
+            {'motivo': 'Pago registrado por error'},
+        )
+        self.assertRedirects(
+            response,
+            reverse('facturacion:detalle', args=[factura.pk]),
+        )
+        factura.refresh_from_db()
+        self.assertEqual(Decimal('0.00'), factura.monto_anticipo)
+        self.assertEqual(Decimal('0.06'), factura.saldo_pendiente)
+        self.assertEqual(
+            ['anticipo_reversado', 'creada'],
+            list(factura.historial.values_list('accion', flat=True)),
+        )
+        self.assertEqual(
+            'Pago registrado por error',
+            factura.historial.first().motivo,
+        )
+
+    def test_advance_cannot_exceed_invoice_total(self):
+        self.client.force_login(
+            self.crear_usuario('advance-limit-admin', rol='admin'),
+        )
+        response = self.client.post(
+            reverse('facturacion:crear'),
+            self.datos_factura(monto_anticipo='0.07'),
+        )
+        self.assertEqual(200, response.status_code)
+        self.assertIn('monto_anticipo', response.context['form'].errors)
+        self.assertFalse(Factura.objects.exists())
+
+    def test_new_invoice_date_cannot_precede_highest_number_even_if_annulled(self):
+        Factura.objects.create(
+            numero_factura='FAC-000004',
+            fecha_emision='2026-11-29',
+            razon_social='Factura histórica',
+            rif='J-12345678-9',
+            domicilio_fiscal='Domicilio',
+            telefono='555-0100',
+            condiciones_pago='credito',
+            anulada=True,
+        )
+        self.client.force_login(
+            self.crear_usuario('chronology-admin', rol='admin'),
+        )
+
+        response = self.client.post(
+            reverse('facturacion:crear'),
+            self.datos_factura(fecha_emision='2026-11-28'),
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertIn('fecha_emision', response.context['form'].errors)
+        self.assertEqual(1, Factura.objects.count())
+
+    def test_invoice_cancellation_requires_reason_and_keeps_number(self):
+        creator = self.crear_usuario('cancellation-admin', rol='admin')
+        factura = Factura.objects.create(
+            numero_factura='FAC-000001',
+            fecha_emision='2026-11-29',
+            razon_social='Factura para anular',
+            rif='J-12345678-9',
+            domicilio_fiscal='Domicilio',
+            telefono='555-0100',
+            condiciones_pago='credito',
+        )
+        self.client.force_login(creator)
+
+        invalid_response = self.client.post(
+            reverse('facturacion:anular', args=[factura.pk]),
+            {'motivo': 'no'},
+        )
+        self.assertRedirects(
+            invalid_response,
+            reverse('facturacion:detalle', args=[factura.pk]),
+        )
+        factura.refresh_from_db()
+        self.assertFalse(factura.anulada)
+
+        response = self.client.post(
+            reverse('facturacion:anular', args=[factura.pk]),
+            {'motivo': 'Factura duplicada'},
+        )
+        self.assertRedirects(
+            response,
+            reverse('facturacion:detalle', args=[factura.pk]),
+        )
+        factura.refresh_from_db()
+        self.assertTrue(factura.anulada)
+        self.assertEqual(creator.pk, factura.anulada_por_id)
+        self.assertEqual('Factura duplicada', factura.motivo_anulacion)
+        self.assertEqual('FAC-000001', factura.numero_factura)
+        self.assertEqual('anulada', factura.historial.get().accion)
+        default_list = self.client.get(reverse('facturacion:lista'))
+        self.assertEqual(0, default_list.context['total_facturas'])
+        annulled_list = self.client.get(
+            reverse('facturacion:lista'),
+            {'estado_factura': 'anuladas'},
+        )
+        self.assertEqual(1, annulled_list.context['total_facturas'])
 
     def test_selecting_existing_customer_requires_a_customer(self):
         form = FacturaForm(data=self.datos_factura(
