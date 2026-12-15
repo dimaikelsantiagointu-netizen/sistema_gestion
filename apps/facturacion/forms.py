@@ -10,6 +10,7 @@ from apps.recibos.models import Recibo
 from .models import (
     MAX_DESCRIPTION_LENGTH,
     ClienteFactura,
+    CONDICIONES_PAGO_CHOICES,
     DetalleFactura,
     Factura,
     TIPO_ITEM_CATEGORIA_CHOICES,
@@ -23,11 +24,6 @@ INPUT_CLASS = (
     'text-sm font-semibold text-slate-700 outline-none transition '
     'focus:border-intu-blue focus:bg-white focus:ring-4 focus:ring-intu-blue/5'
 )
-CONDICIONES_PAGO_CHOICES = [
-    ('credito', 'Crédito'),
-    ('de_contado', 'De contado'),
-    ('anticipo', 'Anticipo'),
-]
 TIPO_IDENTIFICACION_CHOICES = [
     ('J', 'RIF (J)'),
     ('V', 'Cédula (V)'),
@@ -113,19 +109,6 @@ class FacturaForm(IdentificacionFormMixin, forms.ModelForm):
         label='Condiciones de pago',
         widget=forms.Select(attrs={'class': INPUT_CLASS}),
     )
-    monto_anticipo = forms.DecimalField(
-        required=False,
-        min_value=Decimal('0.00'),
-        max_digits=15,
-        decimal_places=2,
-        initial=Decimal('0.00'),
-        label='Anticipo abonado (Bs.)',
-        widget=forms.NumberInput(attrs={
-            'class': INPUT_CLASS,
-            'min': '0',
-            'step': '0.01',
-        }),
-    )
     tiene_recibo = forms.ChoiceField(
         choices=[
             ('no', 'No'),
@@ -149,7 +132,6 @@ class FacturaForm(IdentificacionFormMixin, forms.ModelForm):
             'domicilio_fiscal',
             'telefono',
             'condiciones_pago',
-            'monto_anticipo',
         ]
         widgets = {
             'recibo_pago': forms.HiddenInput(),
@@ -190,14 +172,6 @@ class FacturaForm(IdentificacionFormMixin, forms.ModelForm):
             self.fields['cliente_existente'].queryset = (
                 ClienteFactura.objects.all()
             )
-        current_payment_condition = self.instance.condiciones_pago
-        if (
-            current_payment_condition
-            and current_payment_condition not in dict(CONDICIONES_PAGO_CHOICES)
-        ):
-            self.fields['condiciones_pago'].choices += [
-                (current_payment_condition, current_payment_condition),
-            ]
         if self.instance.pk:
             self.fields.pop('recibo_pago')
             self.fields.pop('tiene_recibo')
@@ -234,13 +208,9 @@ class FacturaForm(IdentificacionFormMixin, forms.ModelForm):
                 self.initial['telefono'] = client_prefill.telefono
         if self.instance.pk:
             self.fields.pop('fecha_emision')
-            self.fields.pop('monto_anticipo')
 
     def clean_razon_social(self):
         return self.cleaned_data['razon_social'].strip()
-
-    def clean_monto_anticipo(self):
-        return self.cleaned_data.get('monto_anticipo') or Decimal('0.00')
 
     def clean(self):
         cleaned_data = super().clean()

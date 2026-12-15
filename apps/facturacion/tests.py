@@ -3,13 +3,15 @@ import re
 import zlib
 from io import BytesIO
 from decimal import Decimal
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from django import forms
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import connection
+from django.db import IntegrityError, connection
 from django.db.migrations.executor import MigrationExecutor
 from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
@@ -252,8 +254,7 @@ class FacturacionTests(TestCase):
                 'Cliente',
                 'Identificación',
                 'Monto total (Bs.)',
-                'Anticipo (Bs.)',
-                'Saldo pendiente (Bs.)',
+                'Condiciones de pago',
                 'Estado',
             ),
             rows[0],
@@ -265,6 +266,9 @@ class FacturacionTests(TestCase):
         self.assertNotIn('EXPORT-003', {row[0] for row in rows[1:]})
         totals_by_number = {row[0]: row[4] for row in rows[1:]}
         self.assertEqual(123.45, totals_by_number['EXPORT-001'])
+        self.assertEqual('Crédito', rows[1][5])
+        self.assertNotIn('Anticipo (Bs.)', rows[0])
+        self.assertNotIn('Saldo pendiente (Bs.)', rows[0])
 
         pdf_response = self.client.get(
             reverse('facturacion:exportar_pdf'),
@@ -364,7 +368,7 @@ class FacturacionTests(TestCase):
             {
                 'Crédito': 1,
                 'De contado': 1,
-                'Anticipo': 0,
+                'Pago Anticipado': 0,
             },
             {
                 item['label']: item['cantidad']
@@ -493,6 +497,14 @@ class FacturacionTests(TestCase):
             reverse('facturacion:detalle', args=[invoice.pk]),
         )
         self.assertContains(detail_response, creator.username)
+        self.assertContains(detail_response, '<details', html=False)
+        self.assertContains(detail_response, '<summary', html=False)
+        self.assertNotContains(detail_response, '<details open', html=False)
+        self.assertContains(detail_response, 'Datos registrados')
+        self.assertContains(detail_response, 'Razón social')
+        self.assertContains(detail_response, 'Servicio de prueba')
+        self.assertContains(detail_response, 'Precio unitario')
+        self.assertNotContains(detail_response, "{'despues':")
 
         next_response = self.client.post(
             reverse('facturacion:crear'),
@@ -501,6 +513,31 @@ class FacturacionTests(TestCase):
         self.assertEqual(302, next_response.status_code)
         next_invoice = Factura.objects.get(fecha_emision='2027-01-02')
         self.assertEqual('FAC-000002', next_invoice.numero_factura)
+
+    def test_invoice_error_identifies_pending_advance_column_migration(self):
+        self.client.force_login(
+            self.crear_usuario('migration-error-admin', rol='admin'),
+        )
+        error = IntegrityError('not-null constraint violation')
+        cause = Exception('database column constraint')
+        cause.diag = SimpleNamespace(
+            column_name='monto_anticipo',
+            constraint_name=None,
+        )
+        error.__cause__ = cause
+
+        with patch(
+            'apps.facturacion.views.guardar_factura',
+            side_effect=error,
+        ):
+            response = self.client.post(
+                reverse('facturacion:crear'),
+                self.datos_factura(),
+            )
+
+        self.assertEqual(200, response.status_code)
+        self.assertContains(response, 'migración que elimina el campo')
+        self.assertContains(response, 'Aplica las migraciones de Facturación')
 
     def test_invoice_calculates_each_item_iva_and_sums_tax_amounts(self):
         types = [
@@ -694,6 +731,14 @@ class FacturacionTests(TestCase):
         self.assertEqual(Decimal('20.00'), invoice.subtotal)
         self.assertEqual(Decimal('3.20'), invoice.iva)
         self.assertEqual(Decimal('23.20'), invoice.total)
+        detail_response = self.client.get(
+            reverse('facturacion:detalle', args=[invoice.pk]),
+        )
+        self.assertContains(detail_response, 'Antes del cambio')
+        self.assertContains(detail_response, 'Después del cambio')
+        self.assertContains(detail_response, 'Ítem para eliminar')
+        self.assertContains(detail_response, 'Ítem que permanece')
+        self.assertNotContains(detail_response, "{'antes':")
 
     def test_receipt_data_is_copied_and_invoice_survives_receipt_deletion(self):
         receipt = self.crear_recibo()
@@ -896,54 +941,48 @@ class FacturacionTests(TestCase):
         self.assertIn('documento_rif', response.context['form'].errors)
         self.assertFalse(ClienteFactura.objects.exists())
 
-    def test_advance_is_saved_and_reversal_is_audited(self):
+    def test_payment_condition_is_recorded_without_an_advance_amount(self):
         self.client.force_login(
-            self.crear_usuario('advance-admin', rol='admin'),
+            self.crear_usuario('prepaid-admin', rol='admin'),
         )
+        form_response = self.client.get(reverse('facturacion:crear'))
+        self.assertNotContains(form_response, 'Anticipo abonado')
+        self.assertNotContains(form_response, 'Saldo pendiente')
+
         response = self.client.post(
             reverse('facturacion:crear'),
             self.datos_factura(
                 fecha_emision='2026-11-29',
-                monto_anticipo='0.02',
+                condiciones_pago='anticipo',
+                monto_anticipo='999.99',
             ),
         )
         self.assertEqual(302, response.status_code)
         factura = Factura.objects.get()
-        self.assertEqual(Decimal('0.02'), factura.monto_anticipo)
-        self.assertEqual(Decimal('0.04'), factura.saldo_pendiente)
+        self.assertEqual(
+            'Pago Anticipado',
+            factura.get_condiciones_pago_display(),
+        )
         self.assertEqual('creada', factura.historial.get().accion)
 
-        response = self.client.post(
-            reverse('facturacion:revertir_anticipo', args=[factura.pk]),
-            {'motivo': 'Pago registrado por error'},
-        )
-        self.assertRedirects(
-            response,
+        list_response = self.client.get(reverse('facturacion:lista'))
+        self.assertContains(list_response, 'Pago Anticipado')
+
+        detail = self.client.get(
             reverse('facturacion:detalle', args=[factura.pk]),
         )
-        factura.refresh_from_db()
-        self.assertEqual(Decimal('0.00'), factura.monto_anticipo)
-        self.assertEqual(Decimal('0.06'), factura.saldo_pendiente)
-        self.assertEqual(
-            ['anticipo_reversado', 'creada'],
-            list(factura.historial.values_list('accion', flat=True)),
-        )
-        self.assertEqual(
-            'Pago registrado por error',
-            factura.historial.first().motivo,
-        )
+        self.assertContains(detail, 'Pago Anticipado')
+        self.assertNotContains(detail, 'Anticipo abonado')
+        self.assertNotContains(detail, 'Saldo pendiente')
 
-    def test_advance_cannot_exceed_invoice_total(self):
-        self.client.force_login(
-            self.crear_usuario('advance-limit-admin', rol='admin'),
+        print_response = self.client.get(
+            reverse('facturacion:imprimir', args=[factura.pk]),
         )
-        response = self.client.post(
-            reverse('facturacion:crear'),
-            self.datos_factura(monto_anticipo='0.07'),
-        )
-        self.assertEqual(200, response.status_code)
-        self.assertIn('monto_anticipo', response.context['form'].errors)
-        self.assertFalse(Factura.objects.exists())
+        self.assertEqual(200, print_response.status_code)
+        print_text = extraer_texto_pdf(print_response.content)
+        self.assertIn(b'Pago Anticipado', print_text)
+        self.assertNotIn(b'Anticipo (Bs.)', print_text)
+        self.assertNotIn(b'Saldo pendiente', print_text)
 
     def test_new_invoice_date_cannot_precede_highest_number_even_if_annulled(self):
         Factura.objects.create(
@@ -1007,6 +1046,12 @@ class FacturacionTests(TestCase):
         self.assertEqual('Factura duplicada', factura.motivo_anulacion)
         self.assertEqual('FAC-000001', factura.numero_factura)
         self.assertEqual('anulada', factura.historial.get().accion)
+        detail_response = self.client.get(
+            reverse('facturacion:detalle', args=[factura.pk]),
+        )
+        self.assertContains(detail_response, 'Factura anulada')
+        self.assertContains(detail_response, 'Sí')
+        self.assertContains(detail_response, 'No')
         default_list = self.client.get(reverse('facturacion:lista'))
         self.assertEqual(0, default_list.context['total_facturas'])
         annulled_list = self.client.get(
@@ -1065,9 +1110,18 @@ class FacturacionTests(TestCase):
     def test_payment_condition_is_a_dropdown_with_only_supported_new_values(self):
         form = FacturaForm()
 
+        self.assertNotIn('monto_anticipo', form.fields)
         self.assertEqual(
             list(CONDICIONES_PAGO_CHOICES),
             list(form.fields['condiciones_pago'].choices)[1:],
+        )
+        self.assertEqual(
+            [
+                ('credito', 'Crédito'),
+                ('anticipo', 'Pago Anticipado'),
+                ('de_contado', 'De contado'),
+            ],
+            CONDICIONES_PAGO_CHOICES,
         )
         self.assertIsInstance(
             form.fields['condiciones_pago'].widget,
@@ -1083,6 +1137,16 @@ class FacturacionTests(TestCase):
         ))
         self.assertFalse(invalid_form.is_valid())
         self.assertIn('condiciones_pago', invalid_form.errors)
+
+        for value, label in CONDICIONES_PAGO_CHOICES:
+            payment_form = FacturaForm(data=self.datos_factura(
+                condiciones_pago=value,
+            ))
+            self.assertTrue(payment_form.is_valid(), payment_form.errors)
+            self.assertEqual(
+                label,
+                payment_form.instance.get_condiciones_pago_display(),
+            )
 
     def test_invoice_requires_phone_and_payment_condition(self):
         form = FacturaForm(data=self.datos_factura(

@@ -64,7 +64,6 @@ def _snapshot_factura(factura):
         'subtotal': str(factura.subtotal),
         'iva': str(factura.iva),
         'total': str(factura.total),
-        'monto_anticipo': str(factura.monto_anticipo),
         'anulada': factura.anulada,
         'items': [
             {

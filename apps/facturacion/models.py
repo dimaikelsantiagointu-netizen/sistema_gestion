@@ -35,6 +35,11 @@ TIPO_ITEM_CATEGORIA_CHOICES = [
     ('venta', 'Venta'),
     ('arrendamiento', 'Arrendamiento'),
 ]
+CONDICIONES_PAGO_CHOICES = [
+    ('credito', 'Crédito'),
+    ('anticipo', 'Pago Anticipado'),
+    ('de_contado', 'De contado'),
+]
 MAX_RIF_DOCUMENT_SIZE = 5 * 1024 * 1024
 RIF_IMAGE_FORMATS = {
     '.jpg': 'JPEG',
@@ -224,7 +229,10 @@ class Factura(models.Model):
     )
     domicilio_fiscal = models.TextField(verbose_name='Domicilio fiscal')
     telefono = models.CharField(max_length=50)
-    condiciones_pago = models.CharField(max_length=150)
+    condiciones_pago = models.CharField(
+        max_length=150,
+        choices=CONDICIONES_PAGO_CHOICES,
+    )
     subtotal = models.DecimalField(
         max_digits=15,
         decimal_places=2,
@@ -243,13 +251,6 @@ class Factura(models.Model):
         decimal_places=2,
         default=Decimal('0.00'),
         editable=False,
-    )
-    monto_anticipo = models.DecimalField(
-        max_digits=15,
-        decimal_places=2,
-        default=Decimal('0.00'),
-        validators=[MinValueValidator(Decimal('0.00'))],
-        verbose_name='Monto de anticipo abonado',
     )
     fecha_creacion = models.DateTimeField(auto_now_add=True)
     fecha_actualizacion = models.DateTimeField(auto_now=True)
@@ -291,10 +292,6 @@ class Factura(models.Model):
         verbose_name = 'Factura'
         verbose_name_plural = 'Facturas'
 
-    @property
-    def saldo_pendiente(self):
-        return max(self.total - self.monto_anticipo, Decimal('0.00'))
-
     def clean(self):
         super().clean()
         self.rif = self.rif.strip().upper() if self.rif else self.rif
@@ -303,13 +300,6 @@ class Factura(models.Model):
             self.rif,
         ):
             raise ValidationError({'rif': RIF_VALIDATOR.message})
-        if self.pk and self.monto_anticipo > self.total:
-            raise ValidationError({
-                'monto_anticipo': (
-                    'El anticipo no puede ser mayor que el total de la factura.'
-                ),
-            })
-
     def __str__(self):
         return self.numero_factura
 
