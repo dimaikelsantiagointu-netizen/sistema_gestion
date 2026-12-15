@@ -45,10 +45,5 @@ urlpatterns = [
     path('<int:pk>/', views.detalle_factura, name='detalle'),
     path('<int:pk>/editar/', views.editar_factura, name='editar'),
     path('<int:pk>/anular/', views.anular_factura, name='anular'),
-    path(
-        '<int:pk>/revertir-anticipo/',
-        views.revertir_anticipo,
-        name='revertir_anticipo',
-    ),
     path('<int:pk>/imprimir/', views.imprimir_factura, name='imprimir'),
 ]

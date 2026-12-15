@@ -1,4 +1,6 @@
 from html import escape
+from datetime import datetime
+from decimal import Decimal, InvalidOperation
 import logging
 from functools import wraps
 
@@ -204,6 +206,250 @@ def _total_formateado(total):
     return formatted.replace(',', '\0').replace('.', ',').replace('\0', '.')
 
 
+HISTORIAL_CAMPOS = {
+    'numero_factura': 'Número de factura',
+    'fecha_emision': 'Fecha de emisión',
+    'razon_social': 'Razón social',
+    'rif': 'RIF o identificación',
+    'domicilio_fiscal': 'Domicilio fiscal',
+    'telefono': 'Teléfono',
+    'condiciones_pago': 'Condiciones de pago',
+    'subtotal': 'Subtotal',
+    'iva': 'IVA total',
+    'total': 'Total',
+    'anulada': 'Factura anulada',
+    'monto_anticipo': 'Anticipo previo (dato histórico)',
+    'tipo_item': 'Tipo de ítem',
+    'cantidad': 'Cantidad',
+    'descripcion': 'Descripción',
+    'precio_unitario': 'Precio unitario',
+    'tasa_iva': 'Tasa de IVA',
+    'monto_total': 'Base del ítem',
+    'monto_iva': 'IVA del ítem',
+}
+HISTORIAL_CAMPOS_ORDEN = (
+    'numero_factura',
+    'fecha_emision',
+    'razon_social',
+    'rif',
+    'domicilio_fiscal',
+    'telefono',
+    'condiciones_pago',
+    'subtotal',
+    'iva',
+    'total',
+    'anulada',
+    'monto_anticipo',
+)
+HISTORIAL_CAMPOS_MONETARIOS = {
+    'subtotal',
+    'iva',
+    'total',
+    'monto_anticipo',
+    'precio_unitario',
+    'monto_total',
+    'monto_iva',
+}
+
+
+def _etiqueta_historial(campo):
+    return HISTORIAL_CAMPOS.get(
+        campo,
+        campo.replace('_', ' ').capitalize(),
+    )
+
+
+def _valor_historial(campo, valor, tipos_items):
+    if valor is None or valor == '':
+        return 'No especificado'
+    if campo in HISTORIAL_CAMPOS_MONETARIOS:
+        try:
+            return f'{_total_formateado(Decimal(str(valor)))} Bs.'
+        except (InvalidOperation, TypeError, ValueError):
+            return str(valor)
+    if campo == 'fecha_emision':
+        try:
+            return datetime.strptime(str(valor), '%Y-%m-%d').strftime(
+                '%d/%m/%Y',
+            )
+        except ValueError:
+            return str(valor)
+    if campo == 'condiciones_pago':
+        return dict(CONDICIONES_PAGO_CHOICES).get(str(valor), str(valor))
+    if campo == 'anulada':
+        return 'Sí' if valor else 'No'
+    if campo == 'tipo_item':
+        return tipos_items.get(str(valor), 'Tipo de ítem no disponible')
+    if campo == 'tasa_iva':
+        try:
+            tasa = Decimal(str(valor))
+        except (InvalidOperation, TypeError, ValueError):
+            return str(valor)
+        return 'Exento' if tasa == 0 else f'{tasa.normalize():f}%'
+    if isinstance(valor, dict):
+        return '; '.join(
+            f'{_etiqueta_historial(nombre)}: '
+            f'{_valor_historial(nombre, contenido, tipos_items)}'
+            for nombre, contenido in valor.items()
+        )
+    if isinstance(valor, list):
+        return ', '.join(str(elemento) for elemento in valor)
+    return str(valor)
+
+
+def _campos_snapshot_historial(snapshot, tipos_items):
+    if not isinstance(snapshot, dict):
+        return [], []
+
+    campos = [
+        campo
+        for campo in HISTORIAL_CAMPOS_ORDEN
+        if campo in snapshot
+    ]
+    campos.extend(
+        campo
+        for campo in snapshot
+        if campo not in HISTORIAL_CAMPOS_ORDEN and campo != 'items'
+    )
+    valores = [
+        {
+            'etiqueta': _etiqueta_historial(campo),
+            'valor': _valor_historial(campo, snapshot[campo], tipos_items),
+        }
+        for campo in campos
+    ]
+    items = []
+    for item in snapshot.get('items', []):
+        if not isinstance(item, dict):
+            continue
+        items.append({
+            'tipo': _valor_historial(
+                'tipo_item',
+                item.get('tipo_item'),
+                tipos_items,
+            ),
+            'cantidad': _valor_historial(
+                'cantidad',
+                item.get('cantidad'),
+                tipos_items,
+            ),
+            'descripcion': _valor_historial(
+                'descripcion',
+                item.get('descripcion'),
+                tipos_items,
+            ),
+            'precio_unitario': _valor_historial(
+                'precio_unitario',
+                item.get('precio_unitario'),
+                tipos_items,
+            ),
+            'base': _valor_historial(
+                'monto_total',
+                item.get('monto_total'),
+                tipos_items,
+            ),
+            'tasa_iva': _valor_historial(
+                'tasa_iva',
+                item.get('tasa_iva'),
+                tipos_items,
+            ),
+            'iva': _valor_historial(
+                'monto_iva',
+                item.get('monto_iva'),
+                tipos_items,
+            ),
+        })
+    return valores, items
+
+
+def _presentar_cambios_historial(cambios, tipos_items):
+    if not isinstance(cambios, dict):
+        return []
+
+    antes = cambios.get('antes')
+    despues = cambios.get('despues')
+    es_snapshot = isinstance(despues, dict) and any(
+        campo in despues
+        for campo in ('numero_factura', 'fecha_emision', 'razon_social')
+    )
+    if es_snapshot:
+        secciones = []
+        if isinstance(antes, dict):
+            campos_antes, items_antes = _campos_snapshot_historial(
+                antes,
+                tipos_items,
+            )
+            secciones.append({
+                'titulo': 'Antes del cambio',
+                'campos': campos_antes,
+                'items': items_antes,
+            })
+        campos_despues, items_despues = _campos_snapshot_historial(
+            despues,
+            tipos_items,
+        )
+        secciones.append({
+            'titulo': 'Datos registrados' if not secciones else 'Después del cambio',
+            'campos': campos_despues,
+            'items': items_despues,
+        })
+        return secciones
+
+    campos = []
+    comparaciones = []
+    for campo, valor in cambios.items():
+        etiqueta = _etiqueta_historial(campo)
+        if isinstance(valor, dict) and (
+            'antes' in valor or 'despues' in valor
+        ):
+            comparaciones.append({
+                'etiqueta': etiqueta,
+                'antes': _valor_historial(
+                    campo,
+                    valor.get('antes'),
+                    tipos_items,
+                ),
+                'despues': _valor_historial(
+                    campo,
+                    valor.get('despues'),
+                    tipos_items,
+                ),
+            })
+        else:
+            campos.append({
+                'etiqueta': etiqueta,
+                'valor': _valor_historial(campo, valor, tipos_items),
+            })
+    return [{
+        'titulo': 'Cambios realizados',
+        'campos': campos,
+        'items': [],
+        'comparaciones': comparaciones,
+    }]
+
+
+def _tipos_item_en_historial(historial):
+    tipo_ids = set()
+    for registro in historial:
+        cambios = registro.cambios
+        if not isinstance(cambios, dict):
+            continue
+        for snapshot in cambios.values():
+            if not isinstance(snapshot, dict):
+                continue
+            for item in snapshot.get('items', []):
+                if isinstance(item, dict) and item.get('tipo_item') is not None:
+                    tipo_ids.add(item['tipo_item'])
+    if not tipo_ids:
+        return {}
+    return {
+        str(pk): nombre
+        for pk, nombre in TipoItemFactura.objects.filter(
+            pk__in=tipo_ids,
+        ).values_list('pk', 'nombre_servicio')
+    }
+
+
 @factura_admin_required
 @require_http_methods(['GET'])
 def exportar_facturas_excel(request):
@@ -222,8 +468,7 @@ def exportar_facturas_excel(request):
         'Cliente',
         'Identificación',
         'Monto total (Bs.)',
-        'Anticipo (Bs.)',
-        'Saldo pendiente (Bs.)',
+        'Condiciones de pago',
         'Estado',
     ])
     for cell in sheet[1]:
@@ -242,13 +487,11 @@ def exportar_facturas_excel(request):
             _nombre_celda_excel(factura.razon_social),
             _nombre_celda_excel(factura.rif),
             factura.total,
-            factura.monto_anticipo,
-            factura.saldo_pendiente,
+            factura.get_condiciones_pago_display(),
             'Anulada' if factura.anulada else 'Vigente',
         ])
         sheet.cell(row=sheet.max_row, column=2).number_format = 'dd/mm/yyyy'
-        for column in (5, 6, 7):
-            sheet.cell(row=sheet.max_row, column=column).number_format = '#,##0.00'
+        sheet.cell(row=sheet.max_row, column=5).number_format = '#,##0.00'
 
     sheet.freeze_panes = 'A2'
     sheet.auto_filter.ref = sheet.dimensions
@@ -258,9 +501,8 @@ def exportar_facturas_excel(request):
         'C': 40,
         'D': 22,
         'E': 22,
-        'F': 22,
-        'G': 22,
-        'H': 16,
+        'F': 24,
+        'G': 16,
     }.items():
         sheet.column_dimensions[column].width = width
 
@@ -340,8 +582,7 @@ def exportar_facturas_pdf(request):
         'Cliente',
         'Identificación',
         'Monto total (Bs.)',
-        'Anticipo (Bs.)',
-        'Saldo pendiente (Bs.)',
+        'Condiciones de pago',
         'Estado',
     ]
     rows = [[Paragraph(escape(label), header_style) for label in headers]]
@@ -352,8 +593,7 @@ def exportar_facturas_pdf(request):
             Paragraph(escape(factura.razon_social), cell_style),
             Paragraph(escape(factura.rif), cell_style),
             Paragraph(_total_formateado(factura.total), cell_style),
-            Paragraph(_total_formateado(factura.monto_anticipo), cell_style),
-            Paragraph(_total_formateado(factura.saldo_pendiente), cell_style),
+            Paragraph(escape(factura.get_condiciones_pago_display()), cell_style),
             Paragraph('Anulada' if factura.anulada else 'Vigente', cell_style),
         ])
     sin_resultados = not facturas
@@ -369,12 +609,11 @@ def exportar_facturas_pdf(request):
             '',
             '',
             '',
-            '',
         ])
 
     table = Table(
         rows,
-        colWidths=[95, 55, 205, 95, 90, 90, 90, 65],
+        colWidths=[100, 55, 180, 90, 90, 110, 70],
         repeatRows=1,
     )
     table.setStyle(TableStyle([
@@ -591,12 +830,43 @@ def _guardar_y_responder(request, form, formset):
         else:
             form.add_error(None, exc)
         return None
-    except (DataError, IntegrityError):
-        logger.exception('No se pudo guardar la factura.')
+    except DataError:
+        logger.exception('Un dato excedió el formato admitido al guardar la factura.')
         messages.error(
             request,
-            'No fue posible guardar la factura. Verifica los datos e inténtalo nuevamente.',
+            'Uno de los datos excede el tamaño o rango admitido. Revisa los '
+            'campos y los valores de los ítems antes de volver a guardar.',
         )
+        return None
+    except IntegrityError as exc:
+        logger.exception('Conflicto de integridad al guardar la factura.')
+        cause = exc.__cause__
+        diagnostics = getattr(cause, 'diag', None)
+        column_name = getattr(diagnostics, 'column_name', None)
+        constraint_name = getattr(diagnostics, 'constraint_name', None)
+        if column_name == 'monto_anticipo':
+            message = (
+                'La base de datos aún tiene pendiente la migración que '
+                'elimina el campo de monto de anticipo. Aplica las '
+                'migraciones de Facturación y vuelve a intentar.'
+            )
+        elif constraint_name == 'facturacion_un_recibo_por_factura':
+            message = (
+                'El recibo seleccionado ya está asociado a otra factura. '
+                'Actualiza la selección e inténtalo nuevamente.'
+            )
+        elif constraint_name == 'facturacion_factura_numero_factura_key':
+            message = (
+                'El número de factura ya existe. Actualiza la secuencia de '
+                'facturación antes de volver a intentarlo.'
+            )
+        else:
+            message = (
+                'La factura entra en conflicto con un registro existente. '
+                'Verifica que el recibo y el número de factura no estén '
+                'duplicados.'
+            )
+        messages.error(request, message)
         return None
     return factura
 
@@ -671,8 +941,16 @@ def detalle_factura(request, pk):
         ),
         pk=pk,
     )
+    historial = list(factura.historial.all())
+    tipos_items = _tipos_item_en_historial(historial)
+    for registro in historial:
+        registro.cambios_legibles = _presentar_cambios_historial(
+            registro.cambios,
+            tipos_items,
+        )
     return render(request, 'facturas/detalle.html', {
         'factura': factura,
+        'historial': historial,
         'motivo_form': MotivoFacturaForm(),
     })
 
@@ -744,49 +1022,6 @@ def anular_factura(request, pk):
             cambios={'anulada': {'antes': False, 'despues': True}},
         )
     messages.success(request, 'Factura anulada; se conservó su número e historial.')
-    return redirect('facturacion:detalle', pk=pk)
-
-
-@factura_admin_required
-@require_http_methods(['POST'])
-def revertir_anticipo(request, pk):
-    form = MotivoFacturaForm(request.POST)
-    if not form.is_valid():
-        messages.error(request, 'Indica un motivo válido para revertir el anticipo.')
-        return redirect('facturacion:detalle', pk=pk)
-
-    with transaction.atomic():
-        factura = get_object_or_404(
-            Factura.objects.select_for_update(),
-            pk=pk,
-        )
-        if factura.anulada:
-            messages.error(request, 'No se puede modificar el anticipo de una factura anulada.')
-            return redirect('facturacion:detalle', pk=pk)
-        monto_anterior = factura.monto_anticipo
-        if monto_anterior <= 0:
-            messages.error(request, 'La factura no tiene un anticipo para revertir.')
-            return redirect('facturacion:detalle', pk=pk)
-        factura.monto_anticipo = 0
-        factura.actualizado_por = request.user
-        factura.save(update_fields=[
-            'monto_anticipo',
-            'actualizado_por',
-            'fecha_actualizacion',
-        ])
-        HistorialFactura.objects.create(
-            factura=factura,
-            usuario=request.user,
-            accion='anticipo_reversado',
-            motivo=form.cleaned_data['motivo'],
-            cambios={
-                'monto_anticipo': {
-                    'antes': str(monto_anterior),
-                    'despues': str(factura.monto_anticipo),
-                },
-            },
-        )
-    messages.success(request, 'El anticipo fue revertido y quedó registrado en el historial.')
     return redirect('facturacion:detalle', pk=pk)
 
 
@@ -893,7 +1128,7 @@ def imprimir_factura(request, pk):
             cell('Teléfono:', label_style),
             cell(factura.telefono),
             cell('Condiciones de pago:', label_style),
-            cell(factura.condiciones_pago),
+            cell(factura.get_condiciones_pago_display()),
         ],
     ]
     if factura.anulada:
@@ -957,18 +1192,6 @@ def imprimir_factura(request, pk):
             cell('Total (Bs.)', label_style),
             cell(_total_formateado(factura.total), right_style),
         ],
-        [
-            '',
-            '',
-            cell('Anticipo (Bs.)', label_style),
-            cell(_total_formateado(factura.monto_anticipo), right_style),
-        ],
-        [
-            '',
-            '',
-            cell('Saldo pendiente (Bs.)', label_style),
-            cell(_total_formateado(factura.saldo_pendiente), right_style),
-        ],
     ])
 
     table = Table(rows, colWidths=detail_widths)
@@ -988,9 +1211,9 @@ def imprimir_factura(request, pk):
         ('ALIGN', (0, item_header_row), (-1, item_header_row), 'CENTER'),
         ('ALIGN', (0, first_item_row), (1, last_item_row), 'CENTER'),
         ('ALIGN', (2, first_item_row), (3, last_item_row), 'RIGHT'),
-        ('SPAN', (0, totals_start_row), (1, totals_start_row + 4)),
+        ('SPAN', (0, totals_start_row), (1, totals_start_row + 2)),
         ('LINEABOVE', (0, totals_start_row), (0, totals_start_row), 0.75, colors.black),
-        ('VALIGN', (0, totals_start_row), (1, totals_start_row + 4), 'BOTTOM'),
+        ('VALIGN', (0, totals_start_row), (1, totals_start_row + 2), 'BOTTOM'),
     ]
     table.setStyle(TableStyle(table_style))
     document.build([table])

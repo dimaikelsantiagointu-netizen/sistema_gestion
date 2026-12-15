@@ -14,8 +14,6 @@
     const receiptOptions = document.getElementById('receipt-options');
     const receiptField = form.querySelector('#id_recibo_pago');
     const receiptSourceNotice = document.getElementById('receipt-source-notice');
-    const advanceField = form.querySelector('#id_monto_anticipo');
-    const balancePreview = document.getElementById('balance-preview');
     const catalogElement = document.getElementById('tipos-items-data');
     const itemCatalog = new Map(
         JSON.parse(catalogElement?.textContent || '[]')
@@ -76,12 +74,6 @@
         document.getElementById('iva-preview').textContent = formatCents(ivaCents);
         const totalCents = subtotalCents + ivaCents;
         document.getElementById('total-preview').textContent = formatCents(totalCents);
-        if (balancePreview) {
-            const advanceCents = scaledValue(advanceField?.value, 2) || 0n;
-            balancePreview.textContent = formatCents(
-                totalCents > advanceCents ? totalCents - advanceCents : 0n
-            );
-        }
     }
 
     function updateAddButton() {
@@ -198,10 +190,6 @@
 
     rowsContainer.addEventListener('input', updateTotals);
     rowsContainer.addEventListener('change', updateTotals);
-    if (advanceField) {
-        advanceField.addEventListener('input', updateTotals);
-        advanceField.addEventListener('change', updateTotals);
-    }
     bindCatalogSelections(rowsContainer);
     bindRemoveButtons(rowsContainer);
 
