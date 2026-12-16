@@ -52,6 +52,7 @@ from .models import (
     Factura,
     HistorialFactura,
     TipoItemFactura,
+    etiqueta_alicuota_iva,
 )
 from .services import guardar_factura
 
@@ -206,6 +207,32 @@ def _total_formateado(total):
     return formatted.replace(',', '\0').replace('.', ',').replace('\0', '.')
 
 
+def _desglose_iva_presentacion(factura):
+    desglose = factura.desglose_iva or {}
+    filas = []
+    for tasa_texto, importes in desglose.items():
+        try:
+            tasa = Decimal(tasa_texto)
+            base = Decimal(importes['base'])
+            iva = Decimal(importes['iva'])
+        except (InvalidOperation, KeyError, TypeError, ValueError):
+            continue
+        filas.append({
+            'tasa': tasa,
+            'etiqueta': etiqueta_alicuota_iva(tasa),
+            'base': base,
+            'iva': iva,
+            'exenta': tasa == 0,
+        })
+    filas.sort(key=lambda fila: fila['tasa'])
+    tasas_gravadas = [fila for fila in filas if not fila['exenta']]
+    return {
+        'filas': filas,
+        'mostrar_total_iva': len(tasas_gravadas) > 1,
+        'tiene_desglose': bool(filas),
+    }
+
+
 HISTORIAL_CAMPOS = {
     'numero_factura': 'Número de factura',
     'fecha_emision': 'Fecha de emisión',
@@ -216,7 +243,14 @@ HISTORIAL_CAMPOS = {
     'condiciones_pago': 'Condiciones de pago',
     'subtotal': 'Subtotal',
     'iva': 'IVA total',
-    'total': 'Total',
+    'total': 'Total general',
+    'base_exenta': 'Monto exento (0%)',
+    'base_iva_8': 'Base imponible reducida (8%)',
+    'monto_iva_8': 'IVA reducido (8%)',
+    'base_iva_16': 'Base imponible general (16%)',
+    'monto_iva_16': 'IVA general (16%)',
+    'total_iva': 'Total IVA',
+    'total_general': 'Total general',
     'anulada': 'Factura anulada',
     'monto_anticipo': 'Anticipo previo (dato histórico)',
     'tipo_item': 'Tipo de ítem',
@@ -238,6 +272,13 @@ HISTORIAL_CAMPOS_ORDEN = (
     'subtotal',
     'iva',
     'total',
+    'base_exenta',
+    'base_iva_8',
+    'monto_iva_8',
+    'base_iva_16',
+    'monto_iva_16',
+    'total_iva',
+    'total_general',
     'anulada',
     'monto_anticipo',
 )
@@ -245,6 +286,13 @@ HISTORIAL_CAMPOS_MONETARIOS = {
     'subtotal',
     'iva',
     'total',
+    'base_exenta',
+    'base_iva_8',
+    'monto_iva_8',
+    'base_iva_16',
+    'monto_iva_16',
+    'total_iva',
+    'total_general',
     'monto_anticipo',
     'precio_unitario',
     'monto_total',
@@ -285,7 +333,7 @@ def _valor_historial(campo, valor, tipos_items):
             tasa = Decimal(str(valor))
         except (InvalidOperation, TypeError, ValueError):
             return str(valor)
-        return 'Exento' if tasa == 0 else f'{tasa.normalize():f}%'
+        return etiqueta_alicuota_iva(tasa)
     if isinstance(valor, dict):
         return '; '.join(
             f'{_etiqueta_historial(nombre)}: '
@@ -299,7 +347,7 @@ def _valor_historial(campo, valor, tipos_items):
 
 def _campos_snapshot_historial(snapshot, tipos_items):
     if not isinstance(snapshot, dict):
-        return [], []
+        return [], [], False
 
     campos = [
         campo
@@ -358,8 +406,9 @@ def _campos_snapshot_historial(snapshot, tipos_items):
                 item.get('monto_iva'),
                 tipos_items,
             ),
+            'mostrar_iva': 'monto_iva' in item,
         })
-    return valores, items
+    return valores, items, any(item['mostrar_iva'] for item in items)
 
 
 def _presentar_cambios_historial(cambios, tipos_items):
@@ -375,7 +424,7 @@ def _presentar_cambios_historial(cambios, tipos_items):
     if es_snapshot:
         secciones = []
         if isinstance(antes, dict):
-            campos_antes, items_antes = _campos_snapshot_historial(
+            campos_antes, items_antes, mostrar_iva_antes = _campos_snapshot_historial(
                 antes,
                 tipos_items,
             )
@@ -383,8 +432,9 @@ def _presentar_cambios_historial(cambios, tipos_items):
                 'titulo': 'Antes del cambio',
                 'campos': campos_antes,
                 'items': items_antes,
+                'mostrar_iva_items': mostrar_iva_antes,
             })
-        campos_despues, items_despues = _campos_snapshot_historial(
+        campos_despues, items_despues, mostrar_iva_despues = _campos_snapshot_historial(
             despues,
             tipos_items,
         )
@@ -392,6 +442,7 @@ def _presentar_cambios_historial(cambios, tipos_items):
             'titulo': 'Datos registrados' if not secciones else 'Después del cambio',
             'campos': campos_despues,
             'items': items_despues,
+            'mostrar_iva_items': mostrar_iva_despues,
         })
         return secciones
 
@@ -486,7 +537,7 @@ def exportar_facturas_excel(request):
             factura.fecha_emision,
             _nombre_celda_excel(factura.razon_social),
             _nombre_celda_excel(factura.rif),
-            factura.total,
+            factura.total_general,
             factura.get_condiciones_pago_display(),
             'Anulada' if factura.anulada else 'Vigente',
         ])
@@ -592,7 +643,7 @@ def exportar_facturas_pdf(request):
             Paragraph(factura.fecha_emision.strftime('%d/%m/%Y'), cell_style),
             Paragraph(escape(factura.razon_social), cell_style),
             Paragraph(escape(factura.rif), cell_style),
-            Paragraph(_total_formateado(factura.total), cell_style),
+            Paragraph(_total_formateado(factura.total_general), cell_style),
             Paragraph(escape(factura.get_condiciones_pago_display()), cell_style),
             Paragraph('Anulada' if factura.anulada else 'Vigente', cell_style),
         ])
@@ -942,6 +993,8 @@ def detalle_factura(request, pk):
         pk=pk,
     )
     historial = list(factura.historial.all())
+    for item in factura.items.all():
+        item.alicuota_iva = etiqueta_alicuota_iva(item.tasa_iva)
     tipos_items = _tipos_item_en_historial(historial)
     for registro in historial:
         registro.cambios_legibles = _presentar_cambios_historial(
@@ -950,6 +1003,7 @@ def detalle_factura(request, pk):
         )
     return render(request, 'facturas/detalle.html', {
         'factura': factura,
+        'desglose_iva': _desglose_iva_presentacion(factura),
         'historial': historial,
         'motivo_form': MotivoFacturaForm(),
     })
@@ -1094,10 +1148,11 @@ def imprimir_factura(request, pk):
         return Paragraph(escape(text), style)
 
     detail_widths = [
-        available_width * 0.10,
-        available_width * 0.50,
-        available_width * 0.20,
-        available_width * 0.20,
+        available_width * 0.08,
+        available_width * 0.40,
+        available_width * 0.16,
+        available_width * 0.18,
+        available_width * 0.18,
     ]
     rows = [
         [
@@ -1105,11 +1160,13 @@ def imprimir_factura(request, pk):
             cell(factura.numero_factura),
             cell('Fecha:', label_style),
             cell(factura.fecha_emision.strftime('%d/%m/%Y')),
+            '',
         ],
         [
             cell('Nombre o Razón Social:', label_style),
             '',
             cell(factura.razon_social),
+            '',
             '',
         ],
         [
@@ -1117,11 +1174,13 @@ def imprimir_factura(request, pk):
             '',
             cell(factura.rif),
             '',
+            '',
         ],
         [
             cell('Domicilio Fiscal:', label_style),
             '',
             cell(factura.domicilio_fiscal),
+            '',
             '',
         ],
         [
@@ -1129,6 +1188,7 @@ def imprimir_factura(request, pk):
             cell(factura.telefono),
             cell('Condiciones de pago:', label_style),
             cell(factura.get_condiciones_pago_display()),
+            '',
         ],
     ]
     if factura.anulada:
@@ -1137,11 +1197,13 @@ def imprimir_factura(request, pk):
             cell('ANULADA'),
             cell('Motivo:', label_style),
             cell(factura.motivo_anulacion),
+            '',
         ])
     item_header_row = len(rows)
     rows.append([
         cell('Cantidad', header_style),
         cell('Descripción', header_style),
+        cell('Alícuota IVA', header_style),
         cell('Precio Unitario', header_style),
         cell('Base', header_style),
     ])
@@ -1151,11 +1213,13 @@ def imprimir_factura(request, pk):
         rows.append([
             cell(quantity, centered_style),
             cell(item.descripcion, centered_style),
+            cell(etiqueta_alicuota_iva(item.tasa_iva), centered_style),
             cell(_total_formateado(item.precio_unitario), right_style),
             cell(_total_formateado(item.monto_total), right_style),
         ])
     for _ in range(MAX_ITEMS_PER_FACTURA - len(items)):
         rows.append([
+            Spacer(1, 10),
             Spacer(1, 10),
             Spacer(1, 10),
             Spacer(1, 10),
@@ -1173,25 +1237,51 @@ def imprimir_factura(request, pk):
         ('TOPPADDING', (0, 0), (-1, -1), 4),
         ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
     ]))
-    rows.extend([
-        [
-            signature_table,
-            '',
-            cell('Sub Total', label_style),
-            cell(_total_formateado(factura.subtotal), right_style),
-        ],
-        [
+    rows.append([
+        signature_table,
+        '',
+        cell('Subtotal', label_style),
+        cell(_total_formateado(factura.subtotal), right_style),
+        '',
+    ])
+    desglose_iva = _desglose_iva_presentacion(factura)
+    if desglose_iva['tiene_desglose']:
+        for fila in desglose_iva['filas']:
+            if fila['exenta']:
+                etiqueta = 'Monto exento (0%)'
+                monto = fila['base']
+            else:
+                etiqueta = f"IVA {fila['etiqueta']}"
+                monto = fila['iva']
+            rows.append([
+                '',
+                '',
+                cell(etiqueta, label_style),
+                cell(_total_formateado(monto), right_style),
+                '',
+            ])
+        if desglose_iva['mostrar_total_iva']:
+            rows.append([
+                '',
+                '',
+                cell('Total IVA', label_style),
+                cell(_total_formateado(factura.total_iva), right_style),
+                '',
+            ])
+    elif factura.total_iva:
+        rows.append([
             '',
             '',
             cell('IVA total', label_style),
-            cell(_total_formateado(factura.iva), right_style),
-        ],
-        [
+            cell(_total_formateado(factura.total_iva), right_style),
             '',
-            '',
-            cell('Total (Bs.)', label_style),
-            cell(_total_formateado(factura.total), right_style),
-        ],
+        ])
+    rows.append([
+        '',
+        '',
+        cell('Total general (Bs.)', label_style),
+        cell(_total_formateado(factura.total_general), right_style),
+        '',
     ])
 
     table = Table(rows, colWidths=detail_widths)
@@ -1209,12 +1299,14 @@ def imprimir_factura(request, pk):
         ('SPAN', (0, 3), (1, 3)),
         ('SPAN', (2, 3), (3, 3)),
         ('ALIGN', (0, item_header_row), (-1, item_header_row), 'CENTER'),
-        ('ALIGN', (0, first_item_row), (1, last_item_row), 'CENTER'),
-        ('ALIGN', (2, first_item_row), (3, last_item_row), 'RIGHT'),
-        ('SPAN', (0, totals_start_row), (1, totals_start_row + 2)),
+        ('ALIGN', (0, first_item_row), (2, last_item_row), 'CENTER'),
+        ('ALIGN', (3, first_item_row), (4, last_item_row), 'RIGHT'),
+        ('SPAN', (0, totals_start_row), (1, len(rows) - 1)),
         ('LINEABOVE', (0, totals_start_row), (0, totals_start_row), 0.75, colors.black),
-        ('VALIGN', (0, totals_start_row), (1, totals_start_row + 2), 'BOTTOM'),
+        ('VALIGN', (0, totals_start_row), (1, len(rows) - 1), 'BOTTOM'),
     ]
+    for row_index in range(totals_start_row, len(rows)):
+        table_style.append(('SPAN', (3, row_index), (4, row_index)))
     table.setStyle(TableStyle(table_style))
     document.build([table])
     return response

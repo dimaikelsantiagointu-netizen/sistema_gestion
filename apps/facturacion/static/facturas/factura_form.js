@@ -40,7 +40,7 @@
 
     function updateTotals() {
         let subtotalCents = 0n;
-        let ivaCents = 0n;
+        const basesPorAlicuota = new Map();
         rowsContainer.querySelectorAll('[data-item-row]').forEach((row) => {
             const deleted = row.querySelector('input[name$="-DELETE"]');
             if (deleted && deleted.checked) return;
@@ -55,25 +55,68 @@
             );
             if (quantity === null || priceCents === null) {
                 row.querySelector('[data-line-total]').textContent = '0,00';
-                row.querySelector('[data-line-iva]').textContent = '0,00';
                 return;
             }
 
             const lineCents = (quantity * priceCents + 50n) / 100n;
-            const rate = BigInt(Math.round(Number(row.dataset.tasaIva || '16')));
-            const lineIvaCents = (lineCents * rate + 50n) / 100n;
+            const rate = scaledValue(row.dataset.tasaIva || '16.00', 2);
+            if (rate === null) return;
             subtotalCents += lineCents;
-            ivaCents += lineIvaCents;
+            const rateKey = rate.toString();
+            basesPorAlicuota.set(
+                rateKey,
+                (basesPorAlicuota.get(rateKey) || 0n) + lineCents,
+            );
             row.querySelector('[data-line-total]').textContent = formatCents(lineCents);
-            row.querySelector('[data-line-iva]').textContent = formatCents(lineIvaCents);
             row.querySelector('[data-line-iva-rate]').textContent =
-                rate === 0n ? 'Exento' : `${rate}%`;
+                etiquetaAlicuota(rate);
         });
 
+        let ivaCents = 0n;
+        const resumenPorAlicuota = Array.from(basesPorAlicuota.entries())
+            .map(([rateKey, baseCents]) => {
+                const rate = BigInt(rateKey);
+                const iva = (baseCents * rate + 5000n) / 10000n;
+                ivaCents += iva;
+                return { rate, baseCents, iva };
+            })
+            .sort((left, right) => left.rate < right.rate ? -1 : left.rate > right.rate ? 1 : 0);
+
+        const breakdown = document.getElementById('iva-breakdown-preview');
+        breakdown.replaceChildren();
+        resumenPorAlicuota.forEach(({ rate, baseCents, iva }) => {
+            const row = document.createElement('div');
+            row.className = 'flex justify-between border-b border-slate-100 py-2 text-xs';
+            const label = document.createElement('span');
+            label.className = 'font-bold text-slate-500';
+            const value = document.createElement('output');
+            value.className = 'font-black text-slate-800';
+            if (rate === 0n) {
+                label.textContent = 'Monto exento (0%)';
+                value.textContent = formatCents(baseCents);
+            } else {
+                label.textContent = `IVA ${etiquetaAlicuota(rate)}`;
+                value.textContent = formatCents(iva);
+            }
+            row.append(label, value);
+            breakdown.append(row);
+        });
+        const tasasGravadas = resumenPorAlicuota.filter(({ rate }) => rate !== 0n);
+        document.getElementById('iva-total-row').hidden = tasasGravadas.length > 1;
         document.getElementById('subtotal-preview').textContent = formatCents(subtotalCents);
         document.getElementById('iva-preview').textContent = formatCents(ivaCents);
         const totalCents = subtotalCents + ivaCents;
         document.getElementById('total-preview').textContent = formatCents(totalCents);
+    }
+
+    function etiquetaAlicuota(rate) {
+        const whole = rate / 100n;
+        const fraction = (rate % 100n).toString().padStart(2, '0').replace(/0+$/, '');
+        const percentage = `${whole}${fraction ? `,${fraction}` : ''}%`;
+        if (rate === 0n) return 'Exento (0%)';
+        if (rate === 800n) return 'Reducida (8%)';
+        if (rate === 1600n) return 'General (16%)';
+        return `Adicional (${percentage})`;
     }
 
     function updateAddButton() {

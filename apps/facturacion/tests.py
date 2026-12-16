@@ -33,6 +33,8 @@ from .models import (
     MAX_DESCRIPTION_LENGTH,
     SecuenciaFactura,
     TipoItemFactura,
+    calcular_desglose_iva,
+    etiqueta_alicuota_iva,
 )
 from .services import generar_numero_factura
 
@@ -209,7 +211,7 @@ class FacturacionTests(TestCase):
                 domicilio_fiscal='Domicilio de exportación',
                 telefono='555-0100',
                 condiciones_pago='credito',
-                total=total,
+                total_general=total,
             )
 
         self.client.force_login(
@@ -491,8 +493,11 @@ class FacturacionTests(TestCase):
         self.assertEqual(creator.pk, invoice.creado_por_id)
         self.assertEqual(Decimal('0.05'), item.monto_total)
         self.assertEqual(Decimal('0.05'), invoice.subtotal)
-        self.assertEqual(Decimal('0.01'), invoice.iva)
-        self.assertEqual(Decimal('0.06'), invoice.total)
+        self.assertEqual(Decimal('0.00'), invoice.base_exenta)
+        self.assertEqual(Decimal('0.05'), invoice.base_iva_16)
+        self.assertEqual(Decimal('0.01'), invoice.monto_iva_16)
+        self.assertEqual(Decimal('0.01'), invoice.total_iva)
+        self.assertEqual(Decimal('0.06'), invoice.total_general)
         detail_response = self.client.get(
             reverse('facturacion:detalle', args=[invoice.pk]),
         )
@@ -505,6 +510,13 @@ class FacturacionTests(TestCase):
         self.assertContains(detail_response, 'Servicio de prueba')
         self.assertContains(detail_response, 'Precio unitario')
         self.assertNotContains(detail_response, "{'despues':")
+        self.assertEqual(
+            ['General (16%)'],
+            [
+                fila['etiqueta']
+                for fila in detail_response.context['desglose_iva']['filas']
+            ],
+        )
 
         next_response = self.client.post(
             reverse('facturacion:crear'),
@@ -539,7 +551,7 @@ class FacturacionTests(TestCase):
         self.assertContains(response, 'migración que elimina el campo')
         self.assertContains(response, 'Aplica las migraciones de Facturación')
 
-    def test_invoice_calculates_each_item_iva_and_sums_tax_amounts(self):
+    def test_invoice_calculates_and_persists_iva_by_rate(self):
         types = [
             TipoItemFactura.objects.create(
                 categoria='servicios',
@@ -593,11 +605,11 @@ class FacturacionTests(TestCase):
             'Arrendamiento exento',
         ]), set(details))
         self.assertEqual(
-            Decimal('16.00'),
+            Decimal('0.00'),
             details['Servicio gravado'].monto_iva,
         )
         self.assertEqual(
-            Decimal('8.00'),
+            Decimal('0.00'),
             details['Venta reducida'].monto_iva,
         )
         self.assertEqual(
@@ -605,8 +617,32 @@ class FacturacionTests(TestCase):
             details['Arrendamiento exento'].monto_iva,
         )
         self.assertEqual(Decimal('300.00'), invoice.subtotal)
-        self.assertEqual(Decimal('24.00'), invoice.iva)
-        self.assertEqual(Decimal('324.00'), invoice.total)
+        self.assertEqual(Decimal('24.00'), invoice.total_iva)
+        self.assertEqual(Decimal('324.00'), invoice.total_general)
+        self.assertEqual(Decimal('100.00'), invoice.base_exenta)
+        self.assertEqual(Decimal('100.00'), invoice.base_iva_8)
+        self.assertEqual(Decimal('8.00'), invoice.monto_iva_8)
+        self.assertEqual(Decimal('100.00'), invoice.base_iva_16)
+        self.assertEqual(Decimal('16.00'), invoice.monto_iva_16)
+        self.assertEqual('por_alicuota', invoice.metodo_calculo_iva)
+        self.assertEqual(
+            {
+                '0.00': {'base': '100.00', 'iva': '0.00'},
+                '8.00': {'base': '100.00', 'iva': '8.00'},
+                '16.00': {'base': '100.00', 'iva': '16.00'},
+            },
+            invoice.desglose_iva,
+        )
+        detail_response = self.client.get(
+            reverse('facturacion:detalle', args=[invoice.pk]),
+        )
+        self.assertEqual(
+            ['Exento (0%)', 'Reducida (8%)', 'General (16%)'],
+            [
+                fila['etiqueta']
+                for fila in detail_response.context['desglose_iva']['filas']
+            ],
+        )
 
         types[0].tasa_iva = Decimal('8.00')
         types[0].save(update_fields=['tasa_iva'])
@@ -616,11 +652,114 @@ class FacturacionTests(TestCase):
             Decimal('16.00'),
             details['Servicio gravado'].tasa_iva,
         )
-        self.assertEqual(Decimal('24.00'), invoice.iva)
+        self.assertEqual('por_alicuota', invoice.metodo_calculo_iva)
+        self.assertEqual(Decimal('24.00'), invoice.total_iva)
         edit_response = self.client.get(
             reverse('facturacion:editar', args=[invoice.pk]),
         )
-        self.assertContains(edit_response, 'data-tasa-iva="0"')
+        self.assertContains(edit_response, 'data-tasa-iva="0.00"')
+
+    def test_grouped_rounding_applies_once_to_each_rate_base(self):
+        types = [
+            TipoItemFactura.objects.create(
+                categoria='servicios',
+                nombre_servicio='Ítem general',
+                tasa_iva=Decimal('16.00'),
+            ),
+            TipoItemFactura.objects.create(
+                categoria='venta',
+                nombre_servicio='Ítem reducido',
+                tasa_iva=Decimal('8.00'),
+            ),
+            TipoItemFactura.objects.create(
+                categoria='arrendamiento',
+                nombre_servicio='Ítem exento',
+                tasa_iva=Decimal('0.00'),
+            ),
+        ]
+        line_types = [types[0], types[0], types[1], types[1], types[1], types[2]]
+        data_overrides = {'items-TOTAL_FORMS': str(len(line_types))}
+        for index, item_type in enumerate(line_types):
+            data_overrides.update({
+                f'items-{index}-tipo_item': str(item_type.pk),
+                f'items-{index}-cantidad': '1.00',
+                f'items-{index}-descripcion': f'Renglón {index + 1}',
+                f'items-{index}-precio_unitario': '0.03',
+            })
+        self.client.force_login(
+            self.crear_usuario('grouped-rounding-admin', rol='admin'),
+        )
+
+        response = self.client.post(
+            reverse('facturacion:crear'),
+            self.datos_factura(**data_overrides),
+        )
+
+        self.assertEqual(302, response.status_code)
+        invoice = Factura.objects.get()
+        self.assertEqual(Decimal('0.18'), invoice.subtotal)
+        self.assertEqual(Decimal('0.06'), invoice.base_iva_16)
+        self.assertEqual(Decimal('0.01'), invoice.monto_iva_16)
+        self.assertEqual(Decimal('0.09'), invoice.base_iva_8)
+        self.assertEqual(Decimal('0.01'), invoice.monto_iva_8)
+        self.assertEqual(Decimal('0.03'), invoice.base_exenta)
+        self.assertEqual(Decimal('0.02'), invoice.total_iva)
+        self.assertEqual(Decimal('0.20'), invoice.total_general)
+        self.assertEqual(
+            Decimal('0.00'),
+            sum(invoice.items.values_list('monto_iva', flat=True)),
+        )
+        self.client.force_login(
+            self.crear_usuario('grouped-rounding-print-admin', rol='admin'),
+        )
+        detail_response = self.client.get(
+            reverse('facturacion:detalle', args=[invoice.pk]),
+        )
+        self.assertEqual(
+            ['Exento (0%)', 'Reducida (8%)', 'General (16%)'],
+            [
+                fila['etiqueta']
+                for fila in detail_response.context['desglose_iva']['filas']
+            ],
+        )
+        pdf_response = self.client.get(
+            reverse('facturacion:imprimir', args=[invoice.pk]),
+        )
+        pdf_text = extraer_texto_pdf(pdf_response.content)
+        self.assertIn(b'Monto exento', pdf_text)
+        self.assertIn(b'IVA Reducida \\(8%\\)', pdf_text)
+        self.assertIn(b'IVA General \\(16%\\)', pdf_text)
+        self.assertIn(b'Total IVA', pdf_text)
+
+    def test_grouping_supports_future_tax_rates(self):
+        details = [
+            SimpleNamespace(
+                tasa_iva=Decimal('20.00'),
+                monto_total=Decimal('10.00'),
+                monto_iva=Decimal('0.00'),
+            ),
+            SimpleNamespace(
+                tasa_iva=Decimal('20.00'),
+                monto_total=Decimal('10.00'),
+                monto_iva=Decimal('0.00'),
+            ),
+        ]
+
+        breakdown = calcular_desglose_iva(details)
+
+        self.assertEqual(
+            {
+                '20.00': {
+                    'base': Decimal('20.00'),
+                    'iva': Decimal('4.00'),
+                },
+            },
+            breakdown,
+        )
+        self.assertEqual(
+            'Adicional (20%)',
+            etiqueta_alicuota_iva(Decimal('20.00')),
+        )
 
     def test_item_type_catalog_can_be_registered_and_is_linked_from_invoice_list(self):
         self.client.force_login(
@@ -667,8 +806,14 @@ class FacturacionTests(TestCase):
             telefono='555-0100',
             condiciones_pago='credito',
             subtotal=Decimal('30.00'),
-            iva=Decimal('4.80'),
-            total=Decimal('34.80'),
+            base_iva_16=Decimal('30.00'),
+            monto_iva_16=Decimal('4.80'),
+            desglose_iva={
+                '16.00': {'base': '30.00', 'iva': '4.80'},
+            },
+            metodo_calculo_iva='por_renglon',
+            total_iva=Decimal('4.80'),
+            total_general=Decimal('34.80'),
         )
         item_to_delete = DetalleFactura.objects.create(
             factura=invoice,
@@ -677,6 +822,7 @@ class FacturacionTests(TestCase):
             descripcion='Ítem para eliminar',
             precio_unitario=Decimal('10.00'),
             monto_total=Decimal('10.00'),
+            monto_iva=Decimal('1.60'),
         )
         remaining_item = DetalleFactura.objects.create(
             factura=invoice,
@@ -685,6 +831,7 @@ class FacturacionTests(TestCase):
             descripcion='Ítem que permanece',
             precio_unitario=Decimal('10.00'),
             monto_total=Decimal('20.00'),
+            monto_iva=Decimal('3.20'),
         )
         self.client.force_login(self.crear_usuario('edit-admin', rol='admin'))
 
@@ -729,8 +876,10 @@ class FacturacionTests(TestCase):
             list(invoice.items.values_list('descripcion', flat=True)),
         )
         self.assertEqual(Decimal('20.00'), invoice.subtotal)
-        self.assertEqual(Decimal('3.20'), invoice.iva)
-        self.assertEqual(Decimal('23.20'), invoice.total)
+        self.assertEqual(Decimal('3.20'), invoice.total_iva)
+        self.assertEqual(Decimal('23.20'), invoice.total_general)
+        self.assertEqual(Decimal('20.00'), invoice.base_iva_16)
+        self.assertEqual('por_renglon', invoice.metodo_calculo_iva)
         detail_response = self.client.get(
             reverse('facturacion:detalle', args=[invoice.pk]),
         )
@@ -1284,8 +1433,16 @@ class FacturacionTests(TestCase):
             telefono='555-0100',
             condiciones_pago='credito',
             subtotal=Decimal('1234567.89'),
-            iva=Decimal('197530.86'),
-            total=Decimal('1432098.75'),
+            total_iva=Decimal('197530.86'),
+            total_general=Decimal('1432098.75'),
+            base_iva_16=Decimal('1234567.89'),
+            monto_iva_16=Decimal('197530.86'),
+            desglose_iva={
+                '16.00': {
+                    'base': '1234567.89',
+                    'iva': '197530.86',
+                },
+            },
         )
         DetalleFactura.objects.create(
             factura=invoice,
@@ -1315,8 +1472,9 @@ class FacturacionTests(TestCase):
         )
         self.assertIn(b'1.234.567,89', pdf_text)
         self.assertEqual(1, pdf_text.count(b'197.530,86'))
-        self.assertEqual(1, pdf_text.count(b'IVA'))
-        self.assertNotIn(b'16%', pdf_text)
+        self.assertIn(b'cuota IVA', pdf_text)
+        self.assertIn(b'IVA General \\(16%\\)', pdf_text)
+        self.assertIn(b'General \\(16%\\)', pdf_text)
         self.assertNotIn(b'127.0.0.1', pdf_text)
         self.assertNotIn(b'http', pdf_text)
         self.assertNotIn(b'Generado:', pdf_text)
@@ -1417,4 +1575,76 @@ class FacturaSequenceMigrationTests(TransactionTestCase):
                 'serie',
                 'ultimo_numero',
             )),
+        )
+
+
+class FacturaVatBreakdownMigrationTests(TransactionTestCase):
+    migrate_from = (
+        'facturacion',
+        '0009_remove_factura_monto_anticipo_and_more',
+    )
+    migrate_to = ('facturacion', '0010_invoice_vat_breakdown')
+
+    def setUp(self):
+        super().setUp()
+        executor = MigrationExecutor(connection)
+        executor.migrate([self.migrate_from])
+        old_apps = executor.loader.project_state(
+            [self.migrate_from],
+        ).apps
+        OldFactura = old_apps.get_model('facturacion', 'Factura')
+        OldDetalleFactura = old_apps.get_model(
+            'facturacion',
+            'DetalleFactura',
+        )
+        factura = OldFactura.objects.create(
+            numero_factura='FAC-HISTORICA-REDONDEO',
+            fecha_emision='2026-01-01',
+            razon_social='Cliente histórico',
+            rif='J-12345678-9',
+            domicilio_fiscal='Domicilio',
+            telefono='555-0100',
+            condiciones_pago='credito',
+            subtotal=Decimal('0.06'),
+            iva=Decimal('0.00'),
+            total=Decimal('0.06'),
+        )
+        for descripcion in ('Renglón A', 'Renglón B'):
+            OldDetalleFactura.objects.create(
+                factura=factura,
+                cantidad=Decimal('1.00'),
+                descripcion=descripcion,
+                precio_unitario=Decimal('0.03'),
+                tasa_iva=Decimal('16.00'),
+                monto_total=Decimal('0.03'),
+                monto_iva=Decimal('0.00'),
+            )
+
+        executor = MigrationExecutor(connection)
+        executor.migrate([self.migrate_to])
+
+    def tearDown(self):
+        executor = MigrationExecutor(connection)
+        executor.migrate(executor.loader.graph.leaf_nodes())
+        super().tearDown()
+
+    def test_migration_preserves_historical_totals_and_adds_rate_breakdown(self):
+        apps = MigrationExecutor(connection).loader.project_state(
+            [self.migrate_to],
+        ).apps
+        FacturaMigrada = apps.get_model('facturacion', 'Factura')
+        factura = FacturaMigrada.objects.get(
+            numero_factura='FAC-HISTORICA-REDONDEO',
+        )
+
+        self.assertEqual(Decimal('0.00'), factura.total_iva)
+        self.assertEqual(Decimal('0.06'), factura.total_general)
+        self.assertEqual(Decimal('0.06'), factura.base_iva_16)
+        self.assertEqual(Decimal('0.00'), factura.monto_iva_16)
+        self.assertEqual('por_renglon', factura.metodo_calculo_iva)
+        self.assertEqual(
+            {
+                '16.00': {'base': '0.06', 'iva': '0.00'},
+            },
+            factura.desglose_iva,
         )
