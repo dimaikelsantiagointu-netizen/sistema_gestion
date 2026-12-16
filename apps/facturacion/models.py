@@ -1,6 +1,7 @@
 import re
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
+from typing import Iterable
 import uuid
 
 from django.conf import settings
@@ -25,6 +26,12 @@ RIF_VALIDATOR = RegexValidator(
 )
 MAX_DESCRIPTION_LENGTH = 120
 CENT = Decimal('0.01')
+METODO_IVA_POR_RENGLON = 'por_renglon'
+METODO_IVA_POR_ALICUOTA = 'por_alicuota'
+METODOS_CALCULO_IVA = [
+    (METODO_IVA_POR_RENGLON, 'Redondeo por renglón (histórico)'),
+    (METODO_IVA_POR_ALICUOTA, 'Agrupado por alícuota'),
+]
 IVA_TASA_CHOICES = [
     (Decimal('16.00'), '16%'),
     (Decimal('8.00'), '8%'),
@@ -57,6 +64,44 @@ def calcular_iva_linea(monto, tasa_iva):
     return redondear_monto(
         Decimal(monto) * Decimal(tasa_iva) / Decimal('100'),
     )
+
+
+def calcular_desglose_iva(
+    detalles: Iterable['DetalleFactura'],
+    agrupar_por_alicuota: bool = True,
+) -> dict[str, dict[str, Decimal]]:
+    grupos = {}
+    for detalle in detalles:
+        tasa = Decimal(detalle.tasa_iva)
+        grupo = grupos.setdefault(tasa, {
+            'base': Decimal('0.00'),
+            'iva': Decimal('0.00'),
+        })
+        grupo['base'] += Decimal(detalle.monto_total)
+        if not agrupar_por_alicuota:
+            grupo['iva'] += Decimal(detalle.monto_iva)
+
+    desglose = {}
+    for tasa, grupo in sorted(grupos.items()):
+        base = redondear_monto(grupo['base'])
+        iva = (
+            calcular_iva_linea(base, tasa)
+            if agrupar_por_alicuota
+            else redondear_monto(grupo['iva'])
+        )
+        desglose[f'{tasa:.2f}'] = {'base': base, 'iva': iva}
+    return desglose
+
+
+def etiqueta_alicuota_iva(tasa_iva: Decimal) -> str:
+    tasa = Decimal(tasa_iva)
+    if tasa == 0:
+        return 'Exento (0%)'
+    if tasa == 8:
+        return 'Reducida (8%)'
+    if tasa == 16:
+        return 'General (16%)'
+    return f'Adicional ({tasa.normalize():f}%)'
 
 
 def private_rif_storage():
@@ -239,14 +284,57 @@ class Factura(models.Model):
         default=Decimal('0.00'),
         editable=False,
     )
-    iva = models.DecimalField(
+    base_exenta = models.DecimalField(
+        max_digits=15,
+        decimal_places=2,
+        default=Decimal('0.00'),
+        editable=False,
+        verbose_name='Base exenta',
+    )
+    base_iva_8 = models.DecimalField(
+        max_digits=15,
+        decimal_places=2,
+        default=Decimal('0.00'),
+        editable=False,
+        verbose_name='Base imponible de IVA reducido (8%)',
+    )
+    monto_iva_8 = models.DecimalField(
+        max_digits=15,
+        decimal_places=2,
+        default=Decimal('0.00'),
+        editable=False,
+        verbose_name='IVA reducido (8%)',
+    )
+    base_iva_16 = models.DecimalField(
+        max_digits=15,
+        decimal_places=2,
+        default=Decimal('0.00'),
+        editable=False,
+        verbose_name='Base imponible de IVA general (16%)',
+    )
+    monto_iva_16 = models.DecimalField(
+        max_digits=15,
+        decimal_places=2,
+        default=Decimal('0.00'),
+        editable=False,
+        verbose_name='IVA general (16%)',
+    )
+    desglose_iva = models.JSONField(default=dict, editable=False)
+    metodo_calculo_iva = models.CharField(
+        max_length=20,
+        choices=METODOS_CALCULO_IVA,
+        default=METODO_IVA_POR_ALICUOTA,
+        editable=False,
+        verbose_name='Método de cálculo del IVA',
+    )
+    total_iva = models.DecimalField(
         max_digits=15,
         decimal_places=2,
         default=Decimal('0.00'),
         editable=False,
         verbose_name='IVA total',
     )
-    total = models.DecimalField(
+    total_general = models.DecimalField(
         max_digits=15,
         decimal_places=2,
         default=Decimal('0.00'),
@@ -396,10 +484,6 @@ class DetalleFactura(models.Model):
         super().clean()
         if self.cantidad is not None and self.precio_unitario is not None:
             self.monto_total = redondear_monto(self.cantidad * self.precio_unitario)
-            self.monto_iva = calcular_iva_linea(
-                self.monto_total,
-                self.tasa_iva,
-            )
 
     def __str__(self):
         return self.descripcion

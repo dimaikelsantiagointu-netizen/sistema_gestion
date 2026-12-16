@@ -1,4 +1,4 @@
-<div class="item-row grid grid-cols-1 gap-3 rounded-2xl border border-slate-100 bg-slate-50/70 p-4 lg:grid-cols-12 lg:items-end" data-item-row data-tasa-iva="{% if item_form.instance.tasa_iva == 0 %}0{% elif item_form.instance.tasa_iva == 8 %}8{% else %}16{% endif %}">
+<div class="item-row grid grid-cols-1 gap-3 rounded-2xl border border-slate-100 bg-slate-50/70 p-4 lg:grid-cols-12 lg:items-end" data-item-row data-tasa-iva="{% if item_form.instance.tasa_iva == 0 %}0.00{% elif item_form.instance.tasa_iva == 8 %}8.00{% else %}16.00{% endif %}">
     {% for hidden in item_form.hidden_fields %}{{ hidden }}{% endfor %}
     <div class="hidden">{{ item_form.DELETE }}</div>
     <div class="lg:col-span-1">
@@ -21,13 +21,9 @@
         {{ item_form.precio_unitario }}
         {% for error in item_form.precio_unitario.errors %}<p class="mt-1 text-[10px] font-bold text-red-600">{{ error }}</p>{% endfor %}
     </div>
-    <div class="lg:col-span-1">
-        <span class="mb-1 block text-[10px] font-black uppercase tracking-widest text-slate-500">Base</span>
+    <div class="lg:col-span-2">
+        <span class="mb-1 block text-[10px] font-black uppercase tracking-widest text-slate-500">Base · <span data-line-iva-rate>{% if item_form.instance.tasa_iva == 0 %}Exento (0%){% elif item_form.instance.tasa_iva == 8 %}Reducida (8%){% else %}General (16%){% endif %}</span></span>
         <output class="block rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm font-black text-intu-blue" data-line-total>0,00</output>
-    </div>
-    <div class="lg:col-span-1">
-        <span class="mb-1 block text-[10px] font-black uppercase tracking-widest text-slate-500">IVA <span data-line-iva-rate>{% if item_form.instance.tasa_iva %}{{ item_form.instance.tasa_iva|floatformat:"-2" }}%{% else %}Exento{% endif %}</span></span>
-        <output class="block rounded-2xl border border-slate-200 bg-white px-3 py-3 text-sm font-black text-intu-blue" data-line-iva>0,00</output>
     </div>
     <div class="flex justify-end lg:col-span-1">
         <button type="button" class="rounded-xl border border-red-100 bg-white px-3 py-3 text-xs font-black text-red-500 transition hover:bg-red-50" data-remove-item aria-label="Quitar ítem">

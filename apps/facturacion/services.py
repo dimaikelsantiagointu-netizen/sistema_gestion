@@ -9,7 +9,10 @@ from .models import (
     DetalleFactura,
     Factura,
     HistorialFactura,
+    METODO_IVA_POR_RENGLON,
     SecuenciaFactura,
+    calcular_desglose_iva,
+    calcular_iva_linea,
 )
 
 
@@ -53,7 +56,7 @@ def generar_numero_factura():
 
 
 def _snapshot_factura(factura):
-    return {
+    snapshot = {
         'numero_factura': factura.numero_factura,
         'fecha_emision': factura.fecha_emision.isoformat(),
         'razon_social': factura.razon_social,
@@ -62,8 +65,13 @@ def _snapshot_factura(factura):
         'telefono': factura.telefono,
         'condiciones_pago': factura.condiciones_pago,
         'subtotal': str(factura.subtotal),
-        'iva': str(factura.iva),
-        'total': str(factura.total),
+        'base_exenta': str(factura.base_exenta),
+        'base_iva_8': str(factura.base_iva_8),
+        'monto_iva_8': str(factura.monto_iva_8),
+        'base_iva_16': str(factura.base_iva_16),
+        'monto_iva_16': str(factura.monto_iva_16),
+        'total_iva': str(factura.total_iva),
+        'total_general': str(factura.total_general),
         'anulada': factura.anulada,
         'items': [
             {
@@ -73,11 +81,74 @@ def _snapshot_factura(factura):
                 'precio_unitario': str(detalle.precio_unitario),
                 'tasa_iva': str(detalle.tasa_iva),
                 'monto_total': str(detalle.monto_total),
-                'monto_iva': str(detalle.monto_iva),
+                **(
+                    {'monto_iva': str(detalle.monto_iva)}
+                    if factura.metodo_calculo_iva == METODO_IVA_POR_RENGLON
+                    else {}
+                ),
             }
             for detalle in factura.items.order_by('pk')
         ],
     }
+    desglose = factura.desglose_iva or {}
+    for tasa, campos in (
+        ('0.00', ('base_exenta',)),
+        ('8.00', ('base_iva_8', 'monto_iva_8')),
+        ('16.00', ('base_iva_16', 'monto_iva_16')),
+    ):
+        if tasa not in desglose:
+            for campo in campos:
+                snapshot.pop(campo, None)
+    return snapshot
+
+
+def _actualizar_totales_iva(factura, detalles):
+    agrupado = factura.metodo_calculo_iva != METODO_IVA_POR_RENGLON
+    desglose = calcular_desglose_iva(
+        detalles,
+        agrupar_por_alicuota=agrupado,
+    )
+    factura.desglose_iva = {
+        tasa: {
+            campo: str(valor)
+            for campo, valor in importes.items()
+        }
+        for tasa, importes in desglose.items()
+    }
+
+    por_tasa = {
+        Decimal(tasa): importes
+        for tasa, importes in desglose.items()
+    }
+    factura.base_exenta = por_tasa.get(
+        Decimal('0.00'),
+        {'base': Decimal('0.00')},
+    )['base']
+    factura.base_iva_8 = por_tasa.get(
+        Decimal('8.00'),
+        {'base': Decimal('0.00')},
+    )['base']
+    factura.monto_iva_8 = por_tasa.get(
+        Decimal('8.00'),
+        {'iva': Decimal('0.00')},
+    )['iva']
+    factura.base_iva_16 = por_tasa.get(
+        Decimal('16.00'),
+        {'base': Decimal('0.00')},
+    )['base']
+    factura.monto_iva_16 = por_tasa.get(
+        Decimal('16.00'),
+        {'iva': Decimal('0.00')},
+    )['iva']
+    factura.subtotal = sum(
+        (importes['base'] for importes in desglose.values()),
+        Decimal('0.00'),
+    )
+    factura.total_iva = sum(
+        (importes['iva'] for importes in desglose.values()),
+        Decimal('0.00'),
+    )
+    factura.total_general = factura.subtotal + factura.total_iva
 
 
 @transaction.atomic
@@ -126,35 +197,41 @@ def guardar_factura(form, formset, creador):
             detalle.precio_unitario,
         )
         detalle.full_clean()
+        if factura.metodo_calculo_iva == METODO_IVA_POR_RENGLON:
+            detalle.monto_iva = calcular_iva_linea(
+                detalle.monto_total,
+                detalle.tasa_iva,
+            )
+        else:
+            detalle.monto_iva = Decimal('0.00')
         detalle.save()
     formset.save_m2m()
 
-    detalles_factura = DetalleFactura.objects.filter(factura=factura)
+    detalles_factura = list(DetalleFactura.objects.filter(factura=factura))
     for detalle in detalles_factura:
         detalle.full_clean()
+        if factura.metodo_calculo_iva == METODO_IVA_POR_RENGLON:
+            detalle.monto_iva = calcular_iva_linea(
+                detalle.monto_total,
+                detalle.tasa_iva,
+            )
+        else:
+            detalle.monto_iva = Decimal('0.00')
         detalle.save(update_fields=['monto_total', 'monto_iva'])
 
-    factura.subtotal = sum(
-        DetalleFactura.objects.filter(factura=factura).values_list(
-            'monto_total',
-            flat=True,
-        ),
-        Decimal('0.00'),
-    )
-    factura.iva = sum(
-        DetalleFactura.objects.filter(factura=factura).values_list(
-            'monto_iva',
-            flat=True,
-        ),
-        Decimal('0.00'),
-    )
-    factura.total = factura.subtotal + factura.iva
+    _actualizar_totales_iva(factura, detalles_factura)
     factura.full_clean()
     factura.save(
         update_fields=[
             'subtotal',
-            'iva',
-            'total',
+            'base_exenta',
+            'base_iva_8',
+            'monto_iva_8',
+            'base_iva_16',
+            'monto_iva_16',
+            'desglose_iva',
+            'total_iva',
+            'total_general',
             'fecha_actualizacion',
             'actualizado_por',
         ],
