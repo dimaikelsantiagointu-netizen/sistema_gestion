@@ -1147,9 +1147,10 @@ def imprimir_factura(request, pk):
         text = '' if value is None else str(value)
         return Paragraph(escape(text), style)
 
+    # Ajustamos el primer ancho al 13% para que "Teléfono:" quepa sin cortarse
     detail_widths = [
-        available_width * 0.08,
-        available_width * 0.40,
+        available_width * 0.13,
+        available_width * 0.35,
         available_width * 0.16,
         available_width * 0.18,
         available_width * 0.18,
@@ -1292,12 +1293,17 @@ def imprimir_factura(request, pk):
         ('RIGHTPADDING', (0, 0), (-1, -1), 5),
         ('TOPPADDING', (0, 0), (-1, -1), 4),
         ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+        # Elimina la columna extra al lado de la fecha
+        ('SPAN', (3, 0), (4, 0)),
+        # Filas de cliente ocupan cols 2 a 4
         ('SPAN', (0, 1), (1, 1)),
-        ('SPAN', (2, 1), (3, 1)),
+        ('SPAN', (2, 1), (4, 1)),
         ('SPAN', (0, 2), (1, 2)),
-        ('SPAN', (2, 2), (3, 2)),
+        ('SPAN', (2, 2), (4, 2)),
         ('SPAN', (0, 3), (1, 3)),
-        ('SPAN', (2, 3), (3, 3)),
+        ('SPAN', (2, 3), (4, 3)),
+        # Fila Teléfono / Condiciones: valor condiciones en cols 3-4
+        ('SPAN', (3, 4), (4, 4)),
         ('ALIGN', (0, item_header_row), (-1, item_header_row), 'CENTER'),
         ('ALIGN', (0, first_item_row), (2, last_item_row), 'CENTER'),
         ('ALIGN', (3, first_item_row), (4, last_item_row), 'RIGHT'),
